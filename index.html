@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261218-group-polish" />
+    <link rel="stylesheet" href="styles.css?v=20261218-import-sync" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -176,7 +176,7 @@
     </div>
     <div class="modal-backdrop hidden" id="history-preview-modal" role="dialog" aria-modal="true" aria-labelledby="history-preview-title">
       <div class="modal-card history-preview-card"><div class="modal-head"><div><div class="eyebrow"><span class="eyebrow-dot"></span>IMPORT REVIEW</div><h2 id="history-preview-title">History file preview</h2><p id="history-preview-filename"></p></div><button class="close-button" id="close-history-preview" aria-label="Close">×</button></div>
-        <p class="history-preview-note">Preview only: nothing is saved to Buddi yet. Source category names are kept as-is. When importing is added, missing accounts will be created automatically with their source name and currency.</p>
+        <p class="history-preview-note">Nothing is saved until you press Import. Rows already in Buddi from an earlier import of this file, or of an older version of it, are recognised and skipped, so you can import an updated sheet as often as you like. Source category names are kept as-is, and missing accounts are created with their source name and currency.</p>
         <div id="history-mapping" class="history-mapping"></div>
         <div class="history-summary" id="history-summary"></div>
         <div class="history-warnings" id="history-warnings"></div>
@@ -188,7 +188,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-client.js"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="app.js?v=20261218-group-polish"></script>
+    <script src="app.js?v=20261218-import-sync"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

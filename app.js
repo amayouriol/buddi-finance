@@ -734,26 +734,73 @@ function importType(flowValue, categoryValue) {
   return 'unknown';
 }
 
-function findHistorySheet(workbook, XLSX) {
-  const required = ['period', 'incomeexpense', 'amount', 'currency', 'accounts'];
-  for (const sheetName of workbook.SheetNames) {
-    const grid = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header:1, raw:true, defval:'' });
-    for (let rowIndex = 0; rowIndex < Math.min(grid.length, 25); rowIndex++) {
-      const headers = grid[rowIndex].map(normalizeImportHeader);
-      if (required.every(name => headers.includes(name) || (name === 'period' && headers.includes('date')))) {
-        const index = {};
-        headers.forEach((header, column) => { if (header && index[header] === undefined) index[header] = column; });
-        if (index.period === undefined) index.period = index.date;
-        return { sheetName, grid, headerRow:rowIndex, index };
-      }
-    }
+// Owner-specific import rules are optional and live in importer.local.js, which git ignores
+// (see importer.local.example.js). Without them the reader only uses the generic columns and
+// treats every pair of transfer legs as a movement between two of the owner's accounts.
+const importProfile = Object.assign({
+  sharedBalanceAccounts:[],   // source account names that hold balances with other people, e.g. a Splitwise account
+  sharedGroupName:'Imported shared balances',
+  personAliases:{},           // note value -> person name, e.g. { other:'Alex' }
+  defaultPayer:'',            // person who paid expenses recorded on a shared-balance account
+  refundRules:[]              // [{ note:'cashback', descriptionIncludes:'store' }] turns a repayment into a purchase refund
+}, window.BUDDI_IMPORT_PROFILE || {});
+const isSharedBalanceAccount = name => importProfile.sharedBalanceAccounts.some(item => item.toLowerCase() === String(name || '').toLowerCase());
+
+const historyFields = [
+  { key:'period', label:'Date', aliases:['period', 'date', 'transactiondate'] },
+  { key:'incomeexpense', label:'Type', aliases:['incomeexpense', 'type', 'transactiontype', 'flow'] },
+  { key:'amount', label:'Amount', aliases:['amount', 'value', 'total'] },
+  { key:'currency', label:'Currency', aliases:['currency', 'curr'] },
+  { key:'accounts', label:'Account', aliases:['accounts', 'account', 'accountname'] },
+  { key:'category', label:'Category', aliases:['category'] },
+  { key:'description', label:'Description', aliases:['description', 'memo', 'merchant'] },
+  { key:'note', label:'Note / person', aliases:['note', 'notes', 'person', 'counterparty'] },
+  { key:'usd', label:'Historical USD value', aliases:['usd', 'usdamount'] },
+  { key:'splitwise', label:'Counterpart account / tag', aliases:['splitwise', 'tag', 'counterpart'] }
+];
+
+function historySheetInfo(workbook, XLSX, sheetName) {
+  const grid = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header:1, raw:true, defval:'' });
+  const rows = [];
+  for (let rowIndex = 0; rowIndex < Math.min(grid.length, 25); rowIndex++) {
+    if (grid[rowIndex].some(value => String(value ?? '').trim())) rows.push(rowIndex);
   }
-  return null;
+  const detected = rows.find(rowIndex => {
+    const headers = grid[rowIndex].map(normalizeImportHeader);
+    return ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].every(name => headers.includes(name) || (name === 'period' && headers.includes('date')));
+  });
+  return { sheetName, grid, rows, headerRow:detected ?? rows[0] ?? 0 };
 }
 
-function analyzeHistoryWorkbook(workbook, XLSX) {
-  const located = findHistorySheet(workbook, XLSX);
-  if (!located) throw new Error('Could not find a header row with Period, Income/Expense, Amount, Currency, and Accounts.');
+function historyColumnMap(headers) {
+  const normalized = headers.map(normalizeImportHeader);
+  const index = {};
+  for (const field of historyFields) {
+    const found = normalized.findIndex(header => field.aliases.includes(header));
+    if (found >= 0) index[field.key] = found;
+  }
+  if (index.period === undefined) index.period = index.date;
+  if (normalized.includes('accounts1')) index.accounts1 = normalized.indexOf('accounts1');
+  return index;
+}
+
+function findHistorySheet(workbook, XLSX) {
+  for (const sheetName of workbook.SheetNames) {
+    const info = historySheetInfo(workbook, XLSX, sheetName);
+    if (info.rows.some(rowIndex => {
+      const headers = info.grid[rowIndex].map(normalizeImportHeader);
+      return ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].every(name => headers.includes(name) || (name === 'period' && headers.includes('date')));
+    })) return info;
+  }
+  return workbook.SheetNames.length ? historySheetInfo(workbook, XLSX, workbook.SheetNames[0]) : null;
+}
+
+function analyzeHistoryWorkbook(workbook, XLSX, located) {
+  located ||= findHistorySheet(workbook, XLSX);
+  if (!located) throw new Error('This file does not contain a worksheet to preview.');
+  located.index = located.index || historyColumnMap(located.grid[located.headerRow] || []);
+  const missing = ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].filter(key => located.index[key] === undefined);
+  if (missing.length) throw new Error('Map these required fields before previewing: ' + missing.map(key => historyFields.find(field => field.key === key)?.label || key).join(', ') + '.');
   const get = (cells, key) => located.index[key] === undefined ? '' : cells[located.index[key]];
   const sourceRows = [];
   for (let i = located.headerRow + 1; i < located.grid.length; i++) {
@@ -776,7 +823,7 @@ function analyzeHistoryWorkbook(workbook, XLSX) {
       issue:!date ? 'date' : amountValue === null || amountValue === 0 ? 'amount' : !['USD', 'PEN'].includes(currency) ? 'currency' : !account ? 'account' : kind === 'unknown' ? 'type' : ''
     });
   }
-  const sourceAccounts = [...new Map(sourceRows.filter(row => row.account).map(row => [row.account.toLowerCase(), { name:row.account, currency:row.currency }])).values()];
+  const sourceAccounts = [...new Map(sourceRows.filter(row => row.account).map(row => [row.account.toLowerCase() + ':' + row.currency, { name:row.account, currency:row.currency }])).values()];
   const sourceAccountNames = new Set(sourceAccounts.map(item => item.name.toLowerCase()));
   for (const row of sourceRows) {
     row.counterpart = row.counterpartCandidates.find(name => name.toLowerCase() !== row.account.toLowerCase() && sourceAccountNames.has(name.toLowerCase())) || '';
@@ -795,45 +842,46 @@ function analyzeHistoryWorkbook(workbook, XLSX) {
       const paired = candidates[0];
       pendingIn.delete(paired);
       transferPairCount++;
-      const sourceIsSplitwise = row.account.toLowerCase() === 'splitwise';
-      const destinationIsSplitwise = paired.account.toLowerCase() === 'splitwise';
-      let kind = destinationIsSplitwise ? 'shared_receivable' : sourceIsSplitwise ? 'shared_repayment' : 'transfer';
+      const sourceIsShared = isSharedBalanceAccount(row.account);
+      const destinationIsShared = isSharedBalanceAccount(paired.account);
+      let kind = destinationIsShared ? 'shared_receivable' : sourceIsShared ? 'shared_repayment' : 'transfer';
       let counterparty = row.note || paired.note;
       const description = row.description || paired.description || row.note || paired.note;
-      if (kind === 'shared_receivable' && counterparty.toLowerCase() === 'other') counterparty = 'Alex';
-      if (kind === 'shared_repayment' && counterparty.toLowerCase() === 'cashback' && description.toLowerCase().includes('store')) { kind = 'expense_refund'; counterparty = ''; }
+      if (kind === 'shared_receivable' && importProfile.personAliases[counterparty.toLowerCase()]) counterparty = importProfile.personAliases[counterparty.toLowerCase()];
+      if (kind === 'shared_repayment' && importProfile.refundRules.some(rule => counterparty.toLowerCase() === String(rule.note || '').toLowerCase() && description.toLowerCase().includes(String(rule.descriptionIncludes || '').toLowerCase()))) { kind = 'expense_refund'; counterparty = ''; }
       if (['shared_receivable', 'shared_repayment'].includes(kind) && (!counterparty || ['other', 'cashback', 'payment', 'fees'].includes(counterparty.toLowerCase()))) {
-        needsReview.push({ ...row, issue:'Splitwise transfer needs a person mapping' });
+        needsReview.push({ ...row, issue:'Shared-balance transfer needs a person' });
         continue;
       }
       records.push({
         sourceRow:row.sourceRow, date:row.date, kind, description,
+        sourceRows:[row.sourceRow, paired.sourceRow],
         amount:row.amount, currency:row.currency, account:row.account, destination:paired.account,
         category:'', usdAmount:row.usdAmount || paired.usdAmount,
         counterparty:['shared_receivable', 'shared_repayment'].includes(kind) ? counterparty : ''
       });
       continue;
     }
-    if (row.account.toLowerCase() === 'splitwise' && row.kind.startsWith('balance_adjustment') && !row.issue) {
+    if (isSharedBalanceAccount(row.account) && row.kind.startsWith('balance_adjustment') && !row.issue) {
       records.push({
         sourceRow:row.sourceRow, date:row.date, kind:'shared_balance_adjustment',
-        description:'Manual balance adjustment (source unknown)', amount:row.amount, currency:row.currency,
-        account:'Splitwise', destination:'', category:'Balance adjustment',
+        description:row.description || row.note || 'Shared balance adjustment', amount:row.amount, currency:row.currency,
+        account:row.account, destination:'', category:'Balance adjustment',
         adjustmentDirection:row.kind === 'balance_adjustment_increase' ? 'increase' : 'decrease',
-        usdAmount:row.usdAmount, assumption:'Owner identified this as a small adjustment with unknown origin.'
+        usdAmount:row.usdAmount, assumption:'Shared-balance adjustment without a person; assign it later if you know who it was with.'
       });
       continue;
     }
-    if (row.account.toLowerCase() === 'splitwise' && row.kind === 'personal_expense' && !row.issue) {
+    if (isSharedBalanceAccount(row.account) && row.kind === 'personal_expense' && !row.issue && importProfile.defaultPayer) {
       records.push({
         sourceRow:row.sourceRow, date:row.date, kind:'shared_expense_assumed', description:row.description || row.note,
-        amount:row.amount, currency:row.currency, account:'Splitwise', destination:'', category:row.category,
-        counterparty:'Alex', assumption:'Alex is the likely shared counterparty; split needs manual review.', usdAmount:row.usdAmount
+        amount:row.amount, currency:row.currency, account:row.account, destination:'', category:row.category,
+        counterparty:importProfile.defaultPayer, assumption:'Paid by ' + importProfile.defaultPayer + ' for you; counts fully as your expense. Confirm the person.', usdAmount:row.usdAmount
       });
       continue;
     }
-    if (row.account.toLowerCase() === 'splitwise') {
-      needsReview.push({ ...row, issue:'Splitwise balance adjustment needs opening-balance review' });
+    if (isSharedBalanceAccount(row.account)) {
+      needsReview.push({ ...row, issue:'Shared-balance row needs the person who paid' });
       continue;
     }
     if (row.issue) { needsReview.push(row); continue; }
@@ -848,24 +896,6 @@ function analyzeHistoryWorkbook(workbook, XLSX) {
   }
   for (const row of pendingIn) needsReview.push({ ...row, issue:'unpaired transfer' });
 
-  const appAccounts = state.accounts.map(account => ({ name:account.name.toLowerCase(), currency:account.currency }));
-  const accountNames = new Map();
-  for (const row of records) {
-    if (row.kind === 'transfer') {
-      if (row.account) accountNames.set(row.account.toLowerCase() + ':' + row.currency, { name:row.account, currency:row.currency });
-      if (row.destination) accountNames.set(row.destination.toLowerCase() + ':' + row.currency, { name:row.destination, currency:row.currency });
-    } else if (row.kind === 'shared_receivable' && row.account) {
-      accountNames.set(row.account.toLowerCase() + ':' + row.currency, { name:row.account, currency:row.currency });
-    } else if (row.kind === 'shared_repayment' && row.destination) {
-      accountNames.set(row.destination.toLowerCase() + ':' + row.currency, { name:row.destination, currency:row.currency });
-    } else if (row.kind === 'expense_refund' && row.destination) {
-      accountNames.set(row.destination.toLowerCase() + ':' + row.currency, { name:row.destination, currency:row.currency });
-    } else if (!['shared_expense_assumed', 'shared_balance_adjustment'].includes(row.kind) && row.account) {
-      accountNames.set(row.account.toLowerCase() + ':' + row.currency, { name:row.account, currency:row.currency });
-    }
-  }
-  const unmatchedAccounts = [...accountNames.values()].filter(source => !appAccounts.some(current => current.name === source.name.toLowerCase() && current.currency === source.currency));
-  const knownCategories = new Set(categories.map(item => item.name.toLowerCase()));
   const possibleDuplicates = [];
   for (let i = 0; i < records.length; i++) for (let j = i + 1; j < records.length; j++) {
     const first = records[i], second = records[j];
@@ -873,42 +903,139 @@ function analyzeHistoryWorkbook(workbook, XLSX) {
     const secondAccount = second.kind === 'expense_refund' ? second.destination : second.account;
     if ((first.kind === 'income' && second.kind === 'expense_refund' || first.kind === 'expense_refund' && second.kind === 'income') && first.date === second.date && first.currency === second.currency && firstAccount?.toLowerCase() === secondAccount?.toLowerCase() && first.description.trim().toLowerCase() === second.description.trim().toLowerCase() && Math.abs(first.amount - second.amount) <= 0.02) possibleDuplicates.push({ first:first.sourceRow, second:second.sourceRow, description:first.description });
   }
-  const unknownCategories = [...new Set(records.filter(row => row.kind === 'personal_expense' || row.kind === 'income' || row.kind === 'shared_expense_assumed').map(row => row.category).filter(category => category && !knownCategories.has(category.toLowerCase())))];
+  const duplicateRows = new Set(possibleDuplicates.flatMap(item => [item.first, item.second]));
+  const reviewItems = records.map(record => {
+    const flags = [];
+    const supported = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared_receivable', 'shared_repayment', 'shared_balance_adjustment', 'expense_refund', 'shared_expense_assumed'].includes(record.kind);
+    if (record.assumption) flags.push(record.kind === 'shared_expense_assumed' ? 'Paid by ' + (record.counterparty || 'another person') + ' for you: counts fully as your expense and as money you owe them. Edit it later if it was split.' : record.kind === 'shared_balance_adjustment' ? 'Origin unknown; direction is preserved without assigning a person' : 'Assumption needs confirmation');
+    if (duplicateRows.has(record.sourceRow)) flags.push('Possible duplicate');
+    if (!supported) flags.push('Not supported in this import pass');
+    const needsDecision = duplicateRows.has(record.sourceRow) || (record.assumption && !['shared_expense_assumed', 'shared_balance_adjustment'].includes(record.kind));
+    return { record, sourceRows:record.sourceRows || [record.sourceRow], status:!supported ? 'excluded' : needsDecision ? 'pending' : 'approved', canApprove:supported, flags };
+  });
+  for (const row of needsReview) reviewItems.push({ record:row, sourceRows:[row.sourceRow], status:'excluded', canApprove:false, flags:[row.issue || 'Could not map row'] });
+  reviewItems.sort((a, b) => a.sourceRows[0] - b.sourceRows[0]);
   return {
-    sheetName:located.sheetName, sourceRowCount:sourceRows.length, records, needsReview,
+    sheetName:located.sheetName, sourceRowCount:sourceRows.length, records, needsReview, reviewItems,
+    reviewCount:reviewItems.filter(item => item.status === 'pending' && item.flags.length).length,
     transferPairCount,
-    assumedSamExpenseCount:records.filter(row => row.kind === 'shared_expense_assumed').length,
+    paidByOtherCount:records.filter(row => row.kind === 'shared_expense_assumed').length,
     possibleDuplicates,
     snapshotCount:records.filter(row => row.usdAmount !== null).length,
-    unmatchedAccounts, unknownCategories,
     duplicateHeaderIgnored:located.index.accounts1 !== undefined
   };
 }
 
+function selectedHistorySheetInfo(sheetName, headerRow) {
+  const context = historyPreviewContext;
+  const info = historySheetInfo(context.workbook, context.XLSX, sheetName);
+  info.headerRow = Number(headerRow);
+  info.index = historyColumnMap(info.grid[info.headerRow] || []);
+  return info;
+}
+
+function renderHistoryMappingControls(sheetName, headerRow) {
+  const info = selectedHistorySheetInfo(sheetName, headerRow);
+  const headers = info.grid[info.headerRow] || [];
+  const width = Math.max(headers.length, ...info.grid.slice(0, 25).map(row => row.length), 0);
+  const autoMap = historyColumnMap(headers);
+  const sheetOptions = historyPreviewContext.workbook.SheetNames.map(name => '<option value="' + esc(name) + '"' + (name === info.sheetName ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
+  const rowOptions = info.rows.map(row => '<option value="' + row + '"' + (row === info.headerRow ? ' selected' : '') + '>Row ' + (row + 1) + '</option>').join('');
+  const columnOptions = '<option value="">— Not mapped —</option>' + Array.from({ length:width }, (_, column) => {
+    const title = String(headers[column] ?? '').trim() || 'Column ' + (column + 1);
+    return '<option value="' + column + '">' + esc(title) + (title === 'Column ' + (column + 1) ? '' : ' · column ' + (column + 1)) + '</option>';
+  }).join('');
+  const controls = historyFields.map(field => '<label>' + esc(field.label) + '<select data-history-field="' + field.key + '" data-required="' + (['period', 'incomeexpense', 'amount', 'currency', 'accounts'].includes(field.key) ? 'true' : 'false') + '">' + columnOptions + '</select></label>').join('');
+  const container = document.getElementById('history-mapping');
+  container.innerHTML = '<div class="history-mapping-top"><label>Worksheet<select id="history-sheet-select">' + sheetOptions + '</select></label><label>Header row<select id="history-header-row">' + rowOptions + '</select></label></div><div class="history-mapping-grid">' + controls + '</div><div class="history-mapping-actions"><small>Choose the source columns. Required fields are Date, Type, Amount, Currency, and Account.</small><button type="button" class="secondary-button" id="apply-history-mapping">Update preview</button></div>';
+  for (const field of historyFields) {
+    const select = container.querySelector('[data-history-field="' + field.key + '"]');
+    if (autoMap[field.key] !== undefined) select.value = String(autoMap[field.key]);
+  }
+}
+
+function applyHistoryMapping() {
+  const container = document.getElementById('history-mapping');
+  const sheetName = document.getElementById('history-sheet-select').value;
+  const headerRow = document.getElementById('history-header-row').value;
+  const info = selectedHistorySheetInfo(sheetName, headerRow);
+  info.index = {};
+  container.querySelectorAll('[data-history-field]').forEach(select => {
+    if (select.value !== '') info.index[select.dataset.historyField] = Number(select.value);
+  });
+  const error = document.getElementById('history-mapping-error');
+  if (error) error.remove();
+  document.getElementById('history-summary').innerHTML = '';
+  document.getElementById('history-warnings').innerHTML = '';
+  document.getElementById('history-preview-rows').innerHTML = '';
+  try {
+    historyPreviewContext.mapping = { sheetName:info.sheetName, headerRow:info.headerRow, index:{ ...info.index } };
+    const preview = analyzeHistoryWorkbook(historyPreviewContext.workbook, historyPreviewContext.XLSX, info);
+    historyPreviewContext.mappingDirty = false;
+    renderHistoryPreview(preview, historyPreviewContext.fileName);
+  } catch (exception) {
+    const message = document.createElement('p');
+    message.id = 'history-mapping-error';
+    message.className = 'history-import-error';
+    message.textContent = exception.message || 'Review the selected columns and try again.';
+    container.append(message);
+  }
+}
+
+function historyAccountsToCreate(preview) {
+  const candidates = new Map();
+  for (const item of preview.reviewItems) {
+    if (item.status === 'excluded' || item.canApprove === false) continue;
+    const row = item.record;
+    const names = row.kind === 'transfer' ? [row.account, row.destination]
+      : ['shared_repayment', 'expense_refund'].includes(row.kind) ? [row.destination]
+      : ['shared_receivable', 'personal_expense', 'income', 'balance_adjustment'].includes(row.kind) ? [row.account] : [];
+    for (const name of names.filter(Boolean)) {
+      const key = name.toLowerCase() + ':' + row.currency;
+      if (!isSharedBalanceAccount(name)) candidates.set(key, { name, currency:row.currency });
+    }
+  }
+  return [...candidates.values()].filter(source => !state.accounts.some(account => account.name.toLowerCase() === source.name.toLowerCase() && account.currency === source.currency));
+}
+
 function renderHistoryPreview(preview, fileName) {
+  if (historyPreviewContext) historyPreviewContext.preview = preview;
+  const approvedCount = preview.reviewItems.filter(item => item.status === 'approved' && item.canApprove !== false).length;
+  const pendingCount = preview.reviewItems.filter(item => item.status === 'pending').length;
+  const importButton = document.getElementById('import-history');
+  importButton.textContent = historyPreviewContext?.imported ? 'Import complete' : approvedCount ? 'Import ' + approvedCount + ' approved records' : 'No records ready to import';
+  importButton.disabled = historyPreviewContext?.imported || historyPreviewContext?.mappingDirty || pendingCount > 0 || approvedCount === 0;
   document.getElementById('history-preview-filename').textContent = fileName + ' · worksheet: ' + preview.sheetName;
   document.getElementById('history-summary').innerHTML = [
     [preview.sourceRowCount, 'Source rows'],
     [preview.records.length, 'Mapped records'],
     [preview.transferPairCount, 'Paired transfers'],
-    [preview.needsReview.length, 'Rows needing review']
+    [preview.reviewCount, 'Rows needing review']
   ].map(([value, label]) => '<div class="history-summary-item"><strong>' + esc(value) + '</strong><small>' + esc(label) + '</small></div>').join('');
   const warnings = [];
   if (preview.duplicateHeaderIgnored) warnings.push('The duplicate Accounts.1 column is ignored.');
-  if (preview.unmatchedAccounts.length) warnings.push('Accounts needing a mapping: ' + preview.unmatchedAccounts.map(item => esc(item.name + ' (' + item.currency + ')')).join(', ') + '.');
-  if (preview.needsReview.length) warnings.push(preview.needsReview.length + ' source rows need review, including invalid values or transfer legs that could not be paired.');
+  const newAccounts = historyAccountsToCreate(preview);
+  if (newAccounts.length) warnings.push('New accounts that the importer will create: ' + newAccounts.map(item => esc(item.name + ' (' + item.currency + ')')).join(', ') + '.');
+  if (preview.reviewCount) warnings.push(preview.reviewCount + ' compatible records need a decision below. Other mappable rows are approved; invalid or unmatched source rows, if any, are listed separately.');
+  if (preview.needsReview.length) warnings.push(preview.needsReview.length + ' source rows could not be mapped because of invalid values or transfer legs that could not be paired.');
+  const excludedRecords = preview.reviewItems.filter(item => item.status === 'excluded').length;
+  if (excludedRecords) warnings.push(excludedRecords + ' records are excluded from this import pass. Their source rows remain visible below and are not written to the ledger.');
   if (preview.needsReview.length) warnings.push('Rows to inspect: ' + preview.needsReview.slice(0, 12).map(row => 'row ' + row.sourceRow + ' (' + row.issue + ')').map(esc).join(', ') + (preview.needsReview.length > 12 ? ', …' : '') + '.');
-  if (preview.unknownCategories.length) warnings.push('Categories needing a mapping: ' + preview.unknownCategories.map(esc).join(', ') + '.');
   if (preview.snapshotCount) warnings.push(preview.snapshotCount + ' records have a historical USD value; the preview preserves the source values and does not recalculate exchange rates.');
-  if (preview.assumedSamExpenseCount) warnings.push(preview.assumedSamExpenseCount + ' expenses from the Splitwise pseudo-account are provisionally assigned to Alex at your direction. Their exact split still needs review before import.');
+  if (preview.paidByOtherCount) warnings.push(preview.paidByOtherCount + ' expenses on a shared-balance account will be saved as paid by ' + esc(importProfile.defaultPayer) + ' for you: each counts fully in your spending and category, moves no account of yours, and adds to what you owe them. Edit one later if it was split.');
   if (preview.possibleDuplicates.length) warnings.push('Possible duplicate income/refund rows: ' + preview.possibleDuplicates.map(item => 'rows ' + item.first + ' and ' + item.second + ' (' + esc(item.description) + ')').join(', ') + '. They differ by only a few cents; confirm before import.');
-  warnings.push('Named transfers to/from Splitwise are treated as shared balances owed to you or repayments. Opening balances and duplicate detection also need review.');
+  if (importProfile.sharedBalanceAccounts.length) warnings.push('Named transfers to/from ' + esc(importProfile.sharedBalanceAccounts.join(', ')) + ' are treated as shared balances owed to you or repayments.');
+  warnings.push('Opening balances and duplicate detection also need review.');
   document.getElementById('history-warnings').innerHTML = warnings.map(message => '<p>' + message + '</p>').join('');
-  document.getElementById('history-preview-rows').innerHTML = preview.records.slice(0, 30).map(row => {
-    const typeLabel = row.kind === 'balance_adjustment' ? 'Balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_balance_adjustment' ? 'Shared balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_receivable' ? 'Shared balance · owed to you' : row.kind === 'shared_repayment' ? 'Shared repayment received' : row.kind === 'expense_refund' ? 'Purchase refund' : row.kind === 'shared_expense_assumed' ? 'Shared expense · assumed Alex' : row.kind.replace(/_/g, ' ');
-    const accountLabel = row.kind === 'transfer' ? row.account + ' → ' + row.destination : row.kind === 'shared_receivable' ? row.account + ' → shared balance (' + row.counterparty + ' owes you)' : row.kind === 'shared_repayment' ? 'shared balance → ' + row.destination + ' (' + row.counterparty + ' paid you)' : row.kind === 'expense_refund' ? 'Splitwise → ' + row.destination + ' (Store refund)' : row.kind === 'shared_expense_assumed' ? 'Splitwise pseudo-account · ' + row.counterparty + ' (review split)' : row.kind === 'shared_balance_adjustment' ? 'Splitwise shared balance' : row.account;
-    return '<tr><td>' + esc(row.sourceRow) + '</td><td>' + esc(row.date) + '</td><td>' + esc(typeLabel) + '</td><td>' + esc(row.description || '(no description)') + '</td><td>' + esc(Number(row.amount).toFixed(2)) + '</td><td>' + esc(accountLabel) + ' · ' + esc(row.currency) + '</td></tr>';
-  }).join('') || '<tr><td colspan="6">No rows could be mapped.</td></tr>';
+  document.getElementById('history-preview-rows').innerHTML = preview.reviewItems.map((item, index) => {
+    const row = item.record;
+    const typeLabel = row.kind === 'balance_adjustment' ? 'Balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_balance_adjustment' ? 'Shared balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_receivable' ? 'Shared balance · owed to you' : row.kind === 'shared_repayment' ? 'Shared repayment received' : row.kind === 'expense_refund' ? 'Purchase refund' : row.kind === 'shared_expense_assumed' ? 'Shared expense · paid by someone else' : row.kind.replace(/_/g, ' ');
+    const accountLabel = row.kind === 'transfer' ? row.account + ' → ' + row.destination : row.kind === 'shared_receivable' ? row.account + ' → shared balance (' + row.counterparty + ' owes you)' : row.kind === 'shared_repayment' ? 'shared balance → ' + row.destination + ' (' + row.counterparty + ' paid you)' : row.kind === 'expense_refund' ? 'Shared balance → ' + row.destination + ' (purchase refund)' : row.kind === 'shared_expense_assumed' ? 'Shared-balance account · ' + row.counterparty + ' (review split)' : row.kind === 'shared_balance_adjustment' ? 'Shared balance' : row.account;
+    const issueLabel = item.flags.length ? item.flags.join(' · ') : 'No detected issues';
+    const approve = item.canApprove === false ? '<button type="button" class="history-row-action" disabled title="This type is excluded from the current import pass">' + (item.status === 'excluded' ? 'Not imported' : 'Needs correction') + '</button>' : '<button type="button" class="history-row-action" data-history-review="approved" data-history-index="' + index + '">Approve</button>';
+    const actions = approve + '<button type="button" class="history-row-action history-row-exclude" data-history-review="excluded" data-history-index="' + index + '">Exclude</button>';
+    return '<tr class="history-review-' + item.status + '"><td>' + esc(item.sourceRows.join(', ')) + '</td><td>' + esc(row.date || '—') + '</td><td>' + esc(typeLabel) + '</td><td>' + esc(row.description || row.note || '(no description)') + '</td><td>' + esc(Number(row.amount).toFixed(2)) + '</td><td>' + esc(accountLabel || row.account || '—') + (row.currency ? ' · ' + esc(row.currency) : '') + '</td><td>' + esc(issueLabel) + '</td><td><span class="history-review-status">' + esc(item.status) + '</span>' + actions + '</td></tr>';
+  }).join('') || '<tr><td colspan="8">No source rows could be mapped.</td></tr>';
 }
 
 async function previewHistoryFile(file) {
@@ -921,11 +1048,238 @@ async function previewHistoryFile(file) {
   try {
     if (file.size > 25 * 1024 * 1024) throw new Error('Choose a file smaller than 25 MB.');
     const XLSX = await loadSpreadsheetParser();
-    const workbook = XLSX.read(await file.arrayBuffer(), { cellDates:true });
-    renderHistoryPreview(analyzeHistoryWorkbook(workbook, XLSX), file.name);
+    const fileBuffer = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', fileBuffer);
+    const sourceHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const workbook = XLSX.read(fileBuffer, { cellDates:true });
+    historyPreviewContext = { workbook, XLSX, fileName:file.name, sourceHash, sourceFormat:/\.(csv|tsv)$/i.test(file.name) ? 'csv' : 'xlsx', mappingDirty:false };
+    const located = findHistorySheet(workbook, XLSX);
+    historyPreviewContext.mapping = { sheetName:located.sheetName, headerRow:located.headerRow, index:historyColumnMap(located.grid[located.headerRow] || []) };
+    renderHistoryMappingControls(located.sheetName, located.headerRow);
+    renderHistoryPreview(analyzeHistoryWorkbook(workbook, XLSX, { ...located }), file.name);
   } catch (error) {
     document.getElementById('history-summary').innerHTML = '<div class="history-import-error">' + esc(error.message || 'Could not read this file.') + '</div>';
     document.getElementById('history-warnings').innerHTML = '<p>Nothing was uploaded or saved. Check that this is the original export or an Excel/CSV copy of it.</p>';
+  }
+}
+
+function historyColumnMappingMetadata(context) {
+  const info = context.mapping;
+  const headers = info ? info.index : {};
+  const headerRow = context.workbook.Sheets[info.sheetName] ? context.workbook.Sheets[info.sheetName] : null;
+  const row = headerRow ? context.XLSX.utils.sheet_to_json(headerRow, { header:1, raw:true, defval:'' })[info.headerRow] || [] : [];
+  return { header_row_number:info.headerRow + 1, ...Object.fromEntries(Object.entries(headers).filter(([, column]) => Number.isInteger(column)).map(([field, column]) => [field, String(row[column] ?? 'Column ' + (column + 1))])) };
+}
+
+// An expense recorded on a shared-balance pseudo-account (such as Splitwise) was paid by another person for the owner:
+// it is the owner's full expense in its category, no personal account moves, and the owner owes the payer the whole amount.
+async function postPaidByOtherForOwner(transactionId) {
+  const found = await db.from('transactions').select('id, status, amount, group_id').eq('id', transactionId).single();
+  if (found.error) throw found.error;
+  if (found.data.status === 'posted') return;
+  const splits = await db.from('transaction_splits').select('id').eq('transaction_id', transactionId);
+  if (splits.error) throw splits.error;
+  if (!splits.data.length) {
+    const ownerSplit = await db.from('transaction_splits').insert({ transaction_id:transactionId, group_id:found.data.group_id, is_owner:true, group_member_id:null, share_amount:Number(found.data.amount) });
+    if (ownerSplit.error) throw ownerSplit.error;
+  }
+  const posted = await db.from('transactions').update({ status:'posted', confirmed_at:new Date().toISOString() }).eq('id', transactionId);
+  if (posted.error) throw posted.error;
+}
+
+async function ensureImportedAccount(name, currency, accounts) {
+  const key = name.toLowerCase() + ':' + currency;
+  let account = accounts.find(item => item.name.toLowerCase() + ':' + item.currency === key);
+  if (account) {
+    if (!account.is_active) {
+      const activated = await db.from('accounts').update({ is_active:true }).eq('id', account.id).select('*').single();
+      if (activated.error) throw activated.error;
+      Object.assign(account, activated.data);
+    }
+    return account;
+  }
+  const inserted = await db.from('accounts').insert({ name, currency, opening_balance:0 }).select('*').single();
+  if (inserted.error) {
+    if (inserted.error.code === '23505') {
+      const refreshed = await db.from('accounts').select('*');
+      if (refreshed.error) throw refreshed.error;
+      accounts.splice(0, accounts.length, ...refreshed.data);
+      account = accounts.find(item => item.name.toLowerCase() + ':' + item.currency === key);
+      if (account) return account;
+    }
+    throw inserted.error;
+  }
+  accounts.push(inserted.data);
+  return inserted.data;
+}
+
+async function importHistoryPreview() {
+  const context = historyPreviewContext;
+  const preview = context?.preview;
+  const button = document.getElementById('import-history');
+  if (!context || !preview || button.disabled) return;
+  const approved = preview.reviewItems.filter(item => item.status === 'approved' && item.canApprove !== false);
+  const excluded = preview.reviewItems.filter(item => item.status === 'excluded');
+  const pending = preview.reviewItems.filter(item => item.status === 'pending');
+  if (pending.length || !approved.length) return;
+  const classifiedRows = [...approved, ...excluded].reduce((sum, item) => sum + item.sourceRows.length, 0);
+  if (classifiedRows !== preview.sourceRowCount) {
+    showToast('Import paused: not every source row has an approved or excluded decision.');
+    return;
+  }
+
+  const originalLabel = button.textContent;
+  setBusy(button, true);
+  let batch = null;
+  try {
+    const columnMapping = historyColumnMappingMetadata(context);
+    const mappingSignature = JSON.stringify(Object.entries(columnMapping).sort(([a], [b]) => a.localeCompare(b)));
+    const counts = {
+      source_row_count:preview.sourceRowCount,
+      approved_row_count:approved.reduce((sum, item) => sum + item.sourceRows.length, 0),
+      excluded_row_count:excluded.reduce((sum, item) => sum + item.sourceRows.length, 0)
+    };
+    const insertedBatch = await db.from('import_batches').insert({
+      source_sha256:context.sourceHash,
+      source_format:context.sourceFormat,
+      source_sheet:preview.sheetName,
+      mapping_version:'v3',
+      column_mapping:columnMapping,
+      ...counts,
+      status:'in_progress'
+    }).select('*').single();
+    if (insertedBatch.error) {
+      if (insertedBatch.error.code !== '23505') throw insertedBatch.error;
+      const existing = await db.from('import_batches').select('*').eq('source_sha256', context.sourceHash).maybeSingle();
+      if (existing.error) throw existing.error;
+      if (!existing.data) throw insertedBatch.error;
+      batch = existing.data;
+      const existingMappingSignature = JSON.stringify(Object.entries(batch.column_mapping || {}).sort(([a], [b]) => a.localeCompare(b)));
+      if (batch.source_sheet !== preview.sheetName || existingMappingSignature !== mappingSignature) {
+        throw new Error('This file already has an unfinished import with different column settings. Reopen it with the original settings to resume safely.');
+      }
+      if (batch.status === 'completed' && batch.mapping_version === 'v3') {
+        context.imported = true;
+        showToast('This file was already imported with the current accounting rules. No duplicate transactions were added.');
+        renderHistoryPreview(preview, context.fileName);
+        return;
+      }
+      const resumed = await db.from('import_batches').update({ ...counts, mapping_version:'v3', column_mapping:columnMapping, status:'in_progress', finished_at:null, failed_row_count:0 }).eq('id', batch.id).select('*').single();
+      if (resumed.error) throw resumed.error;
+      batch = resumed.data;
+    } else batch = insertedBatch.data;
+
+    const listedAccounts = await db.from('accounts').select('*');
+    if (listedAccounts.error) throw listedAccounts.error;
+    const accounts = [...listedAccounts.data];
+    const transactionIds = new Map();
+    let importedSharedGroup = null;
+    const sharedMember = async name => {
+      if (!importedSharedGroup) importedSharedGroup = await findOrCreateGroup(importProfile.sharedGroupName, []);
+      return upsertMember(importedSharedGroup.id, name);
+    };
+    for (const item of approved) {
+      const row = item.record;
+      const sourceRow = item.sourceRows[0];
+      const existing = await db.from('transactions').select('id').eq('import_batch_id', batch.id).eq('import_source_row_number', sourceRow).maybeSingle();
+      if (existing.error) throw existing.error;
+      if (existing.data) {
+        if (row.kind === 'shared_expense_assumed') await postPaidByOtherForOwner(existing.data.id);
+        transactionIds.set(item, existing.data.id);
+        continue;
+      }
+
+      let transaction = {
+        description:row.description || row.kind.replace(/_/g, ' '),
+        note:null,
+        occurred_at:row.date + 'T12:00:00',
+        amount:Number(row.amount),
+        currency:row.currency,
+        usd_amount_snapshot:row.usdAmount,
+        capture_source:'import',
+        status:row.kind === 'shared_expense_assumed' ? 'draft' : 'posted',
+        import_batch_id:batch.id,
+        import_source_row_number:sourceRow
+      };
+      if (row.kind === 'transfer') {
+        const source = await ensureImportedAccount(row.account, row.currency, accounts);
+        const destination = await ensureImportedAccount(row.destination, row.currency, accounts);
+        transaction = { ...transaction, type:'transfer', source_account_id:source.id, destination_account_id:destination.id, destination_amount:Number(row.amount), destination_currency:row.currency };
+      } else if (row.kind === 'shared_receivable') {
+        const account = await ensureImportedAccount(row.account, row.currency, accounts);
+        const member = await sharedMember(row.counterparty);
+        transaction = { ...transaction, type:'shared_receivable', account_id:account.id, group_id:importedSharedGroup.id, counterparty_member_id:member.id };
+      } else if (row.kind === 'shared_repayment') {
+        const account = await ensureImportedAccount(row.destination, row.currency, accounts);
+        const member = await sharedMember(row.counterparty);
+        transaction = { ...transaction, type:'settlement_received', account_id:account.id, group_id:importedSharedGroup.id, counterparty_member_id:member.id };
+      } else if (row.kind === 'expense_refund') {
+        const account = await ensureImportedAccount(row.destination, row.currency, accounts);
+        transaction = { ...transaction, type:'expense_refund', account_id:account.id, category:row.category || 'Purchase refund' };
+      } else if (row.kind === 'shared_balance_adjustment') {
+        transaction = { ...transaction, type:'shared_balance_adjustment', status:'posted', adjustment_direction:row.adjustmentDirection };
+      } else if (row.kind === 'shared_expense_assumed') {
+        const member = await sharedMember(row.counterparty || importProfile.defaultPayer);
+        transaction = { ...transaction, type:'shared_expense', group_id:importedSharedGroup.id, payer_member_id:member.id, category:row.category || 'Other expense' };
+      } else {
+        const account = await ensureImportedAccount(row.account, row.currency, accounts);
+        transaction = { ...transaction, type:row.kind, account_id:account.id };
+        if (row.kind === 'personal_expense') transaction.category = row.category || 'Other expense';
+        if (row.kind === 'income') transaction.category = row.category || null;
+        if (row.kind === 'balance_adjustment') {
+          transaction.category = 'Balance adjustment';
+          transaction.adjustment_direction = row.adjustmentDirection;
+        }
+      }
+      const saved = await db.from('transactions').insert(transaction).select('id').single();
+      if (saved.error) {
+        if (saved.error.code === '23505') {
+          const repeated = await db.from('transactions').select('id').eq('import_batch_id', batch.id).eq('import_source_row_number', sourceRow).maybeSingle();
+          if (repeated.error) throw repeated.error;
+          if (repeated.data) { transactionIds.set(item, repeated.data.id); continue; }
+        }
+        throw saved.error;
+      }
+      if (row.kind === 'shared_expense_assumed') await postPaidByOtherForOwner(saved.data.id);
+      transactionIds.set(item, saved.data.id);
+    }
+
+    const sourceRefs = [];
+    for (const item of approved) item.sourceRows.forEach((sourceRow, index) => sourceRefs.push({
+      import_batch_id:batch.id,
+      source_sheet:preview.sheetName,
+      source_row_number:sourceRow,
+      status:'imported',
+      outcome_code:index > 0 && item.sourceRows.length > 1 ? 'paired_transfer_leg' : 'imported',
+      transaction_id:transactionIds.get(item)
+    }));
+    for (const item of excluded) item.sourceRows.forEach(sourceRow => sourceRefs.push({
+      import_batch_id:batch.id,
+      source_sheet:preview.sheetName,
+      source_row_number:sourceRow,
+      status:'excluded',
+      outcome_code:item.canApprove === false ? 'unsupported_or_invalid' : 'owner_excluded',
+      transaction_id:null
+    }));
+    const savedRefs = await db.from('import_rows').upsert(sourceRefs, { onConflict:'import_batch_id,source_sheet,source_row_number' });
+    if (savedRefs.error) throw savedRefs.error;
+    const finished = await db.from('import_batches').update({
+      ...counts,
+      imported_row_count:counts.approved_row_count,
+      failed_row_count:0,
+      status:'completed',
+      finished_at:new Date().toISOString()
+    }).eq('id', batch.id);
+    if (finished.error) throw finished.error;
+    context.imported = true;
+    await loadWorkspaceData();
+    renderAll();
+    showToast(approved.length + ' records imported. Shared expenses with unknown splits were saved as drafts.');
+    renderHistoryPreview(preview, context.fileName);
+  } catch (error) {
+    if (batch?.id) await db.from('import_batches').update({ status:'failed', failed_row_count:1, finished_at:new Date().toISOString() }).eq('id', batch.id);
+    showToast(error.message || 'Could not import this file. Retry is safe; imported source rows will not be duplicated.');
+    setBusy(button, false, originalLabel);
   }
 }
 
@@ -933,8 +1287,9 @@ function closeHistoryPreview() {
   document.getElementById('history-preview-modal').classList.add('hidden');
   document.body.style.overflow = '';
   document.getElementById('history-file').value = '';
+  historyPreviewContext = null;
 }
-function personalSpend(tx) { return tx.kind === 'shared' ? tx.mine : tx.kind === 'personal_expense' ? tx.amount : 0; }
+function personalSpend(tx) { return tx.status === 'draft' ? 0 : tx.kind === 'shared' ? tx.mine : tx.kind === 'personal_expense' ? tx.amount : tx.kind === 'expense_refund' ? -tx.amount : 0; }
 
 function formatCurrencyTotals(rows, fallbackCurrency = 'USD') {
   const totals = new Map();
@@ -1922,7 +2277,31 @@ document.getElementById('budget-grid').addEventListener('click', event => {
 });
 document.getElementById('close-history-preview').addEventListener('click', closeHistoryPreview);
 document.getElementById('dismiss-history-preview').addEventListener('click', closeHistoryPreview);
+document.getElementById('import-history').addEventListener('click', importHistoryPreview);
 document.getElementById('history-preview-modal').addEventListener('click', event => { if (event.target.id === 'history-preview-modal') closeHistoryPreview(); });
+document.getElementById('history-mapping').addEventListener('change', event => {
+  if (historyPreviewContext) historyPreviewContext.mappingDirty = true;
+  document.getElementById('import-history').disabled = true;
+  if (event.target.id === 'history-sheet-select') {
+    const info = selectedHistorySheetInfo(event.target.value, historySheetInfo(historyPreviewContext.workbook, historyPreviewContext.XLSX, event.target.value).headerRow);
+    renderHistoryMappingControls(event.target.value, info.headerRow);
+  } else if (event.target.id === 'history-header-row') {
+    renderHistoryMappingControls(document.getElementById('history-sheet-select').value, event.target.value);
+  }
+});
+document.getElementById('history-mapping').addEventListener('click', event => {
+  if (event.target.id === 'apply-history-mapping') applyHistoryMapping();
+});
+document.getElementById('history-preview-rows').addEventListener('click', event => {
+  const button = event.target.closest('[data-history-review][data-history-index]');
+  const preview = historyPreviewContext?.preview;
+  if (!button || !preview) return;
+  const item = preview.reviewItems[Number(button.dataset.historyIndex)];
+  if (!item) return;
+  item.status = button.dataset.historyReview;
+  preview.reviewCount = preview.reviewItems.filter(row => row.status === 'pending' && row.flags.length).length;
+  renderHistoryPreview(preview, historyPreviewContext.fileName);
+});
 document.getElementById('group-list').addEventListener('click', event => {
   if (event.target.closest('[data-create-group]')) openGroupModal();
   const button = event.target.closest('[data-use-group]');

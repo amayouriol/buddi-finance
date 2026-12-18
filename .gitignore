@@ -5,3 +5,6 @@ Thumbs.db
 .env.*
 !.env.example
 
+
+# Owner-specific import rules
+importer.local.js

@@ -11,6 +11,7 @@ This repository contains a browser-based prototype connected to a local Supabase
 See [PRODUCT_CONTEXT.md](PRODUCT_CONTEXT.md) for the agreed first-release scope, accounting rules, and AI direction.
 The confirmed MVP flows and acceptance criteria are in [MVP_SPEC.md](MVP_SPEC.md).
 The proposed ledger entities and export mapping are in [DATA_MODEL.md](DATA_MODEL.md).
+The current delivery order and future commit checkpoints are in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## Prototype features
 
@@ -35,16 +36,16 @@ The proposed ledger entities and export mapping are in [DATA_MODEL.md](DATA_MODE
 - Monthly category budgets in USD or PEN with edit/delete controls and progress based on personal spending plus the owner's share of shared expenses
 - Transaction search and type/currency/date filters, with CSV export of the matching rows
 - Local Excel/CSV history preview with normalized expense/income/adjustment rows, paired-transfer checks, and account-mapping warnings; preview does not write to Supabase
-- Edit posted personal expenses, income, balance adjustments, and transfers; shared expenses and repayments stay locked to protect linked balances
+- Edit posted personal expenses, income, balance adjustments, transfers, shared expenses, and repayments. Shared-expense edits update the bill and split rows atomically; repayment edits keep the related balance and account movement in sync.
 
 ## Run it
 
-Start Docker Desktop and the local Supabase stack from this repository with `supabase start`. Then serve this folder on loopback port 3000 with `python -m http.server 3000 --bind 127.0.0.1` and open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a supported phone browser, use its Add to Home Screen or Install option. Enter an email, open [Mailpit](http://127.0.0.1:54324), and enter the one-time code shown in the message. The Supabase JavaScript client loads from jsDelivr, so sign-in and data access need internet and a reachable Supabase server. The service worker caches the app shell; it does not queue offline changes. The app and database remain local; this does not connect a hosted Supabase project.
+Start Docker Desktop and the local Supabase stack from this repository with `supabase start`, then apply pending migrations with `supabase migration up`. Serve this folder on loopback port 3000 with `python -m http.server 3000 --bind 127.0.0.1` and open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a supported phone browser, use its Add to Home Screen or Install option. Enter an email, open [Mailpit](http://127.0.0.1:54324), and enter the one-time code shown in the message. The Supabase JavaScript client loads from jsDelivr, so sign-in and data access need internet and a reachable Supabase server. The service worker caches the app shell; it does not queue offline changes. The app and database remain local; this does not connect a hosted Supabase project.
 
 ## Important prototype boundaries
 
 - First-use setup creates a personal account with its currency and starting balance; if setup is skipped, Buddi creates a zero-balance `Cash` account in USD. No Excel rows are imported.
-- The history-file preview is local and read-only. Historical import is still disabled until account mapping, opening balances, and transfer pairing are confirmed.
+- The history-file preview keeps source category labels and creates missing personal accounts by source name and currency. The explicit import action stores regular transactions, paired transfers, shared-balance receivables/repayments, and refunds using the shared/personal ledger rules. Owner-specific rules (which accounts hold shared balances, who paid, refund rules) go in a git-ignored `importer.local.js`; copy `importer.local.example.js` to start. Without them, rows on a shared-balance account stay in review; opening balances start at zero and need separate reconciliation.
 - Editing an opening balance changes the account's starting point without rewriting transactions. Budgets are monthly and category-based; cross-currency transfers remain unavailable until the exchange-rate rule is defined.
 - Voice recognition support depends on the browser and permission; all fields remain editable.
 - Phone OTP and hosted storage are not connected yet. Receipt images can be attached to a transaction and stored in the local private Supabase bucket. Reading a receipt sends an optimized copy to Gemini only after the user taps **Read receipt**; text and voice suggestions send the description only after the user taps **Suggest fields**. Both require a user-provided local Gemini key.

@@ -1,9 +1,9 @@
-const CACHE_NAME = 'buddi-shell-v38';
+const CACHE_NAME = 'buddi-shell-v39';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=20261218-group-detail',
-  './app.js?v=20261218-group-detail',
+  './styles.css?v=20261218-group-polish',
+  './app.js?v=20261218-group-polish',
   './supabase-client.js',
   './manifest.webmanifest',
   './assets/buddi-icon.svg'

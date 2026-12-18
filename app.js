@@ -1,5 +1,5 @@
 const db = window.buddiSupabase;
-const state = { user: null, accounts: [], groups: [], members: [], transactions: [], attachments: [], budgets: [], editingBudgetId: null, editingAccountId: null, editingTransactionId: null, editingSettlementId: null, friends: [], pendingReceipt: null, receiptPreviewUrl: null, entryKind: 'personal_expense', spendCurrency: null, myShareEdited: false, settlementMemberId: null, authStep: 'email', onboardingCompleted: false, onboardingStep: 0, onboardingFinishing: false };
+const state = { user: null, accounts: [], groups: [], members: [], transactions: [], attachments: [], budgets: [], editingBudgetId: null, editingAccountId: null, editingTransactionId: null, editingSettlementId: null, friends: [], pendingReceipt: null, receiptPreviewUrl: null, entryKind: 'personal_expense', spendCurrency: null, myShareEdited: false, settlementMemberId: null, settlementCurrency: null, authStep: 'email', onboardingCompleted: false, onboardingStep: 0, onboardingFinishing: false };
 let installPrompt = null;
 const categories = [
   { name: 'Groceries', color: '#6eaa7d', icon: '🛒' }, { name: 'Eating Out', color: '#e8bb64', icon: '🍽' },
@@ -144,6 +144,12 @@ async function loadWorkspaceData() {
   calculateFriendBalances();
 }
 
+const avatarColors = ['coral', 'lavender', 'yellow', 'blue', 'teal'];
+function memberColor(memberId) {
+  const index = state.members.findIndex(member => member.id === memberId);
+  return avatarColors[Math.max(0, index) % avatarColors.length];
+}
+
 function calculateFriendBalances() {
   const balances = new Map();
   const addBalance = (memberId, groupId, currency, amount) => {
@@ -169,11 +175,10 @@ function calculateFriendBalances() {
       addBalance(tx.counterpartyMemberId, tx.groupId, tx.currency, tx.adjustmentDirection === 'decrease' ? -tx.amount : tx.amount);
     }
   }
-  const colors = ['coral', 'lavender', 'yellow', 'blue', 'green'];
-  state.friends = [...balances.values()].filter(friend => Math.abs(friend.balance) >= 0.005).map((friend, index) => {
+  state.friends = [...balances.values()].filter(friend => Math.abs(friend.balance) >= 0.005).map(friend => {
     const group = groupFor(friend.groupId);
     return Object.assign(friend, {
-      initial:friend.name.charAt(0).toUpperCase(), color:colors[index % colors.length], note:(group?.name || 'Shared expenses') + ' · ' + friend.currency,
+      initial:friend.name.charAt(0).toUpperCase(), color:memberColor(friend.memberId), note:(group?.name || 'Shared expenses') + ' · ' + friend.currency,
       amount:Math.abs(friend.balance), owes:friend.balance >= 0
     });
   });
@@ -404,6 +409,9 @@ function accountDropTargetAt(target, clientY) {
   const groupTarget = target.closest('[data-drop-group]');
   if (activeAccountDrag.type === 'account') {
     if (rowTarget) return { element:rowTarget, group:rowTarget.dataset.accountGroup, referenceId:rowTarget.dataset.dropAccount, placement:accountDropPlacement(rowTarget, clientY) };
+    // Over a group's heading, the account goes to the top of that group; elsewhere in the group, to its end.
+    const firstRow = target.closest('.account-page-group-toolbar') && groupTarget?.querySelector('.account-group-items:not([hidden]) [data-drop-account]');
+    if (firstRow) return { element:firstRow, group:firstRow.dataset.accountGroup, referenceId:firstRow.dataset.dropAccount, placement:'before' };
     if (groupTarget) return { element:groupTarget, group:groupTarget.dataset.dropGroup, referenceId:null, placement:'after' };
     return null;
   }
@@ -422,8 +430,8 @@ function markAccountDropTarget(drop) {
   if (drop.referenceId || activeAccountDrag?.type === 'group') drop.element.classList.add(drop.placement === 'after' ? 'account-drop-after' : 'account-drop-before');
 }
 
-function dropAccountDragAt(target, clientY) {
-  const drop = accountDropTargetAt(target, clientY);
+function dropAccountDragAt(target, clientY, fallback = null) {
+  const drop = accountDropTargetAt(target, clientY) || fallback;
   if (!drop) return;
   if (activeAccountDrag.type === 'account') moveAccount(activeAccountDrag.id, drop.group, drop.referenceId, drop.placement);
   else reorderAccountGroup(activeAccountDrag.name, drop.group, drop.placement);
@@ -431,16 +439,23 @@ function dropAccountDragAt(target, clientY) {
 
 // While dragging with a finger, the handle blocks native scrolling, so scroll the page near the viewport edges.
 let accountDragScrollFrame = null;
+// Marks where a finger drag would land and remembers it, so a drop over the header or a gap still lands there.
+function trackTouchAccountDrop() {
+  const drop = accountDropTargetAt(document.elementFromPoint(touchAccountDrag.lastX, touchAccountDrag.lastY), touchAccountDrag.lastY);
+  if (drop) touchAccountDrag.lastDrop = drop;
+  markAccountDropTarget(drop || touchAccountDrag.lastDrop);
+}
 function updateAccountDragAutoScroll(clientY) {
   const edge = 70;
-  const speed = clientY < edge ? -Math.ceil((edge - clientY) / 5) : clientY > window.innerHeight - edge ? Math.ceil((clientY - (window.innerHeight - edge)) / 5) : 0;
+  const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+  const speed = clientY < top + edge ? -Math.ceil((top + edge - clientY) / 5) : clientY > window.innerHeight - edge ? Math.ceil((clientY - (window.innerHeight - edge)) / 5) : 0;
   if (accountDragScrollFrame) cancelAnimationFrame(accountDragScrollFrame);
   accountDragScrollFrame = null;
   if (!speed || !touchAccountDrag?.started) return;
   const step = () => {
     if (!touchAccountDrag?.started) { accountDragScrollFrame = null; return; }
     window.scrollBy(0, speed);
-    markAccountDropTarget(accountDropTargetAt(document.elementFromPoint(touchAccountDrag.lastX, touchAccountDrag.lastY), touchAccountDrag.lastY));
+    trackTouchAccountDrop();
     accountDragScrollFrame = requestAnimationFrame(step);
   };
   accountDragScrollFrame = requestAnimationFrame(step);
@@ -487,7 +502,6 @@ function renderGroupDetail() {
   const group = groupFor(state.openGroupId);
   if (!group) return;
   const people = state.friends.filter(friend => friend.groupId === group.id);
-  const settled = group.members.filter(member => !people.some(friend => friend.memberId === member.id));
   const activity = state.transactions.filter(tx => tx.groupId === group.id).sort((a, b) => b.date.localeCompare(a.date));
   const nets = groupNets(group.id);
   document.getElementById('group-detail-name').textContent = group.name;
@@ -496,11 +510,18 @@ function renderGroupDetail() {
   document.getElementById('group-detail-totals').innerHTML = (nets.length ? nets : [{ currency:'', balance:0 }]).map(net =>
     '<article class="shared-stat"><span>' + (Math.abs(net.balance) < 0.005 ? 'Group balance' : net.balance > 0 ? 'The group owes you' : 'You owe the group') + (net.currency ? ' · ' + esc(net.currency) : '') + '</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : money(Math.abs(net.balance), net.currency)) + '</strong><small>Net of every person in the group</small></article>'
   ).join('') + '<article class="shared-stat"><span>Activity</span><strong>' + activity.length + '</strong><small>' + (activity.length ? 'Since ' + dateLabel(activity[activity.length - 1].date) : 'Nothing recorded yet') + '</small></article>';
-  document.getElementById('group-detail-people').innerHTML = people.map(friend => {
-    const balance = Number(friend.balance || 0);
-    const hasAccount = state.accounts.some(account => account.currency === friend.currency);
-    return '<div class="friend-row"><span class="friend-avatar ' + friend.color + '">' + esc(friend.initial) + '</span><span class="friend-name"><strong>' + esc(friend.name) + '</strong><small>' + esc(friend.currency) + '</small></span><span class="friend-balance"><strong class="' + (balance > 0 ? 'positive' : '') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), friend.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(friend.memberId) + '" ' + (hasAccount ? '' : 'disabled') + '>Record payment</button></span></div>';
-  }).join('') + settled.map(member => '<div class="friend-row"><span class="friend-avatar muted">' + esc(member.display_name.charAt(0).toUpperCase()) + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="friend-balance"><strong>Settled</strong></span></div>').join('')
+  const personRows = group.members.map(member => ({ member, lines:people.filter(friend => friend.memberId === member.id) }))
+    .sort((a, b) => (b.lines.length ? 1 : 0) - (a.lines.length ? 1 : 0) || a.member.display_name.localeCompare(b.member.display_name));
+  document.getElementById('group-detail-people').innerHTML = personRows.map(({ member, lines }) => {
+    const initial = esc(member.display_name.charAt(0).toUpperCase());
+    if (!lines.length) return '<div class="friend-row group-person"><span class="friend-avatar muted">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="group-person-lines"><span class="group-person-line"><strong class="settled-label">Settled up</strong></span></span></div>';
+    const summary = lines.every(line => line.balance > 0) ? 'Owes you' : lines.every(line => line.balance < 0) ? 'You owe' : 'Mixed balances';
+    return '<div class="friend-row group-person"><span class="friend-avatar ' + memberColor(member.id) + '">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>' + summary + ' · ' + lines.map(line => esc(line.currency)).join(' · ') + '</small></span><span class="group-person-lines">' + lines.map(line => {
+      const balance = Number(line.balance || 0);
+      const hasAccount = state.accounts.some(account => account.currency === line.currency);
+      return '<span class="group-person-line"><strong class="' + (balance > 0 ? 'positive' : 'negative') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), line.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(line.memberId) + '" data-settle-currency="' + esc(line.currency) + '" aria-label="Record a ' + esc(line.currency) + ' payment ' + (balance > 0 ? 'from ' : 'to ') + esc(member.display_name) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(line.currency) + ' account to record this payment"') + '>Record payment</button></span>';
+    }).join('') + '</span></div>';
+  }).join('')
     || '<div class="empty-state">Add people when you split an expense in this group.</div>';
   document.getElementById('group-detail-count').textContent = activity.length + ' ' + (activity.length === 1 ? 'record' : 'records') + ': expenses, payments and adjustments in this group.';
   document.getElementById('group-detail-activity').innerHTML = activity.length ? activity.map(rowMarkup).join('') : '<div class="empty-state">No activity in this group yet.</div>';
@@ -1407,7 +1428,7 @@ function renderFriends() {
   list.innerHTML = state.friends.length ? state.friends.map(friend => {
     const balance = Number(friend.balance || 0);
     const hasAccount = state.accounts.some(account => account.currency === friend.currency);
-    return '<div class="friend-row"><span class="friend-avatar ' + friend.color + '">' + esc(friend.initial) + '</span><span class="friend-name"><strong>' + esc(friend.name) + '</strong><small>' + esc(friend.note) + '</small></span><span class="friend-balance"><strong class="' + (balance > 0 ? 'positive' : '') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), friend.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(friend.memberId) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(friend.currency) + ' account to record this repayment"') + '>Record payment</button></span></div>';
+    return '<div class="friend-row"><span class="friend-avatar ' + friend.color + '">' + esc(friend.initial) + '</span><span class="friend-name"><strong>' + esc(friend.name) + '</strong><small>' + esc(friend.note) + '</small></span><span class="friend-balance"><strong class="' + (balance > 0 ? 'positive' : '') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), friend.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(friend.memberId) + '" data-settle-currency="' + esc(friend.currency) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(friend.currency) + ' account to record this repayment"') + '>Record payment</button></span></div>';
   }).join('') : '<div class="empty-state">People and balances appear here when you add a shared expense to a group.</div>';
   // Net balance of each group and currency, comparable with a single shared-balance account such as Splitwise.
   const nets = new Map();
@@ -1523,10 +1544,11 @@ async function deleteBudget(budgetId) {
   showToast('Budget deleted.');
 }
 
-function openSettlementModal(memberId) {
-  const friend = state.friends.find(item => item.memberId === memberId);
+function openSettlementModal(memberId, currency = null) {
+  const friend = state.friends.find(item => item.memberId === memberId && (!currency || item.currency === currency));
   if (!friend) return;
   state.settlementMemberId = memberId;
+  state.settlementCurrency = friend.currency;
   state.editingSettlementId = null;
   const incoming = friend.balance > 0;
   const amount = Math.abs(friend.balance);
@@ -1560,6 +1582,7 @@ function openSettlementEdit(transactionId) {
   const member = memberFor(tx.counterpartyMemberId);
   if (!member) { showToast('This repayment is no longer available to edit.'); return; }
   state.settlementMemberId = tx.counterpartyMemberId;
+  state.settlementCurrency = tx.currency;
   state.editingSettlementId = tx.id;
   const group = groupFor(tx.groupId);
   const baseBalance = sharedBalanceFor(tx.counterpartyMemberId, tx.currency, tx.id);
@@ -1592,6 +1615,7 @@ function closeSettlementModal() {
   document.getElementById('settlement-form').reset();
   document.getElementById('settlement-error').classList.add('hidden');
   state.settlementMemberId = null;
+  state.settlementCurrency = null;
   state.editingSettlementId = null;
   document.getElementById('save-settlement').innerHTML = 'Record payment <span>→</span>';
 }
@@ -1599,7 +1623,8 @@ function closeSettlementModal() {
 async function saveSettlement(event) {
   event.preventDefault();
   const editing = state.transactions.find(item => item.id === state.editingSettlementId);
-  const existingFriend = state.friends.find(item => item.memberId === state.settlementMemberId);
+  // A person can owe in more than one currency, so the balance is identified by person and currency.
+  const existingFriend = state.friends.find(item => item.memberId === state.settlementMemberId && item.currency === (editing?.currency || state.settlementCurrency));
   const editingMember = editing ? memberFor(editing.counterpartyMemberId) : null;
   const editingGroup = editing ? groupFor(editing.groupId) : null;
   const friend = existingFriend || (editing && editingMember ? {
@@ -2248,7 +2273,7 @@ document.getElementById('account-page-list').addEventListener('pointermove', eve
     activeAccountDrag = touchAccountDrag.drag;
     touchAccountDrag.handle.closest('.account-page-row,.account-page-group')?.classList.add('dragging');
   }
-  markAccountDropTarget(accountDropTargetAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY));
+  trackTouchAccountDrop();
   updateAccountDragAutoScroll(event.clientY);
 });
 function endTouchAccountDrag() {
@@ -2260,7 +2285,7 @@ function endTouchAccountDrag() {
 }
 document.getElementById('account-page-list').addEventListener('pointerup', event => {
   if (!touchAccountDrag) return;
-  if (touchAccountDrag.started) dropAccountDragAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY);
+  if (touchAccountDrag.started) dropAccountDragAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY, touchAccountDrag.lastDrop);
   endTouchAccountDrag();
 });
 document.getElementById('account-page-list').addEventListener('pointercancel', () => {
@@ -2356,7 +2381,7 @@ document.getElementById('group-list').addEventListener('keydown', event => {
 document.getElementById('group-detail-add').addEventListener('click', event => openModal('shared', event.currentTarget.dataset.useGroup));
 document.getElementById('group-detail-people').addEventListener('click', event => {
   const button = event.target.closest('[data-settle-member]');
-  if (button && !button.disabled) openSettlementModal(button.dataset.settleMember);
+  if (button && !button.disabled) openSettlementModal(button.dataset.settleMember, button.dataset.settleCurrency);
 });
 document.getElementById('group-detail-activity').addEventListener('click', event => {
   const receipt = event.target.closest('[data-receipt-path]');
@@ -2366,7 +2391,7 @@ document.getElementById('group-detail-activity').addEventListener('click', event
 });
 document.getElementById('friend-list').addEventListener('click', event => {
   const button = event.target.closest('[data-settle-member]');
-  if (button && !button.disabled) return openSettlementModal(button.dataset.settleMember);
+  if (button && !button.disabled) return openSettlementModal(button.dataset.settleMember, button.dataset.settleCurrency);
   const net = event.target.closest('[data-open-group]');
   if (net) openGroup(net.dataset.openGroup);
 });

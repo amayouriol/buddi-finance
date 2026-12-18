@@ -99,3 +99,22 @@ body{background:var(--paper);color:var(--ink)}
 .friend-group-net{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid #f0f2ef;font-size:11px;color:#56645b}.friend-group-net strong{font-size:12px;color:var(--ink)}.friend-group-net strong.positive{color:#287a5b}
 .group-card[data-open-group]{cursor:pointer;transition:border-color .15s,box-shadow .15s}.group-card[data-open-group]:hover,.group-card[data-open-group]:focus-visible{border-color:#b9d8c6;box-shadow:0 4px 14px rgba(30,100,73,.08);outline:none}.friend-group-net[data-open-group]{cursor:pointer}.friend-group-net[data-open-group]:hover span{color:var(--green)}.group-back{border:0;background:none;color:var(--green);font-size:11px;font-weight:700;padding:0;margin-bottom:6px;cursor:pointer}#group-view .panel{margin-top:16px}#group-view .shared-stat strong.positive{color:var(--green)}
 .friend-avatar.muted{background:#eef1ee;color:#83908a}
+/* Group detail: one row per person, one line per open currency. */
+.friend-avatar.blue{background:#6f9fcf}.friend-avatar.teal{background:#5aa59a}
+.group-person{align-items:start}.group-person .friend-avatar{margin-top:2px}
+.group-person-lines{display:grid;gap:7px;justify-items:end}
+.group-person-line{display:flex;align-items:center;justify-content:flex-end;gap:9px}
+.group-person-line strong{font-size:11px;white-space:nowrap}
+.group-person-line strong.negative{color:#b8664c}
+.group-person-line .settled-label{color:#83908a;font-weight:600}
+.group-person .settle-button{margin-left:0;min-height:30px}
+.settle-button:disabled{opacity:.5;cursor:not-allowed}
+/* Activity rows: amount and label on the left of a compact Edit button. */
+.transaction-row{padding:9px 0}
+.transaction-meta{grid-template-columns:auto auto;column-gap:10px;row-gap:3px;align-items:center}
+.transaction-meta>strong,.transaction-meta>small{grid-column:1}
+.transaction-meta .transaction-edit{grid-column:2;grid-row:1/span 2;min-height:32px;align-self:center}
+@media(max-width:560px){.group-person-line{gap:6px}.group-person-line strong{font-size:10px}.transaction-meta{column-gap:7px}.transaction-meta .transaction-edit{min-width:42px;padding:5px 7px}}
+/* Bigger drag handles for fingers. */
+@media(pointer:coarse){.account-drag-handle{width:32px;height:40px;font-size:20px}.account-group-drag-handle{width:44px;height:44px;font-size:20px}.account-page-row{grid-template-columns:32px 8px minmax(0,1fr) minmax(110px,auto) 56px}}
+@media(pointer:coarse) and (max-width:560px){.account-page-row{grid-template-columns:32px 8px minmax(0,1fr) auto}}

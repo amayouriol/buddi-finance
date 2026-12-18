@@ -467,6 +467,45 @@ function updateTransferDestinationOptions() {
 function renderGroupOptions() {
   document.getElementById('group-options').innerHTML = state.groups.map(group => '<option value="' + esc(group.name) + '"></option>').join('');
 }
+// Net balance of one group, one entry per currency; positive means the group owes the owner.
+function groupNets(groupId) {
+  const nets = new Map();
+  for (const friend of state.friends.filter(item => item.groupId === groupId)) nets.set(friend.currency, (nets.get(friend.currency) || 0) + Number(friend.balance || 0));
+  return [...nets.entries()].filter(([, value]) => Math.abs(value) >= 0.005).map(([currency, balance]) => ({ currency, balance }));
+}
+function groupNetLabel(groupId) {
+  const nets = groupNets(groupId);
+  return nets.length ? ' · ' + nets.map(net => (net.balance > 0 ? 'owed to you ' : 'you owe ') + money(Math.abs(net.balance), net.currency)).join(' · ') : ' · settled';
+}
+function openGroup(groupId) {
+  if (!groupFor(groupId)) return;
+  state.openGroupId = groupId;
+  renderGroupDetail();
+  setView('group');
+}
+function renderGroupDetail() {
+  const group = groupFor(state.openGroupId);
+  if (!group) return;
+  const people = state.friends.filter(friend => friend.groupId === group.id);
+  const settled = group.members.filter(member => !people.some(friend => friend.memberId === member.id));
+  const activity = state.transactions.filter(tx => tx.groupId === group.id).sort((a, b) => b.date.localeCompare(a.date));
+  const nets = groupNets(group.id);
+  document.getElementById('group-detail-name').textContent = group.name;
+  document.getElementById('group-detail-members').textContent = group.members.length ? 'You, ' + group.members.map(member => member.display_name).join(', ') : 'Only you so far';
+  document.getElementById('group-detail-add').dataset.useGroup = group.name;
+  document.getElementById('group-detail-totals').innerHTML = (nets.length ? nets : [{ currency:'', balance:0 }]).map(net =>
+    '<article class="shared-stat"><span>' + (Math.abs(net.balance) < 0.005 ? 'Group balance' : net.balance > 0 ? 'The group owes you' : 'You owe the group') + (net.currency ? ' · ' + esc(net.currency) : '') + '</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : money(Math.abs(net.balance), net.currency)) + '</strong><small>Net of every person in the group</small></article>'
+  ).join('') + '<article class="shared-stat"><span>Activity</span><strong>' + activity.length + '</strong><small>' + (activity.length ? 'Since ' + dateLabel(activity[activity.length - 1].date) : 'Nothing recorded yet') + '</small></article>';
+  document.getElementById('group-detail-people').innerHTML = people.map(friend => {
+    const balance = Number(friend.balance || 0);
+    const hasAccount = state.accounts.some(account => account.currency === friend.currency);
+    return '<div class="friend-row"><span class="friend-avatar ' + friend.color + '">' + esc(friend.initial) + '</span><span class="friend-name"><strong>' + esc(friend.name) + '</strong><small>' + esc(friend.currency) + '</small></span><span class="friend-balance"><strong class="' + (balance > 0 ? 'positive' : '') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), friend.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(friend.memberId) + '" ' + (hasAccount ? '' : 'disabled') + '>Record payment</button></span></div>';
+  }).join('') + settled.map(member => '<div class="friend-row"><span class="friend-avatar muted">' + esc(member.display_name.charAt(0).toUpperCase()) + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="friend-balance"><strong>Settled</strong></span></div>').join('')
+    || '<div class="empty-state">Add people when you split an expense in this group.</div>';
+  document.getElementById('group-detail-count').textContent = activity.length + ' ' + (activity.length === 1 ? 'record' : 'records') + ': expenses, payments and adjustments in this group.';
+  document.getElementById('group-detail-activity').innerHTML = activity.length ? activity.map(rowMarkup).join('') : '<div class="empty-state">No activity in this group yet.</div>';
+}
+
 function renderGroups() {
   const list = document.getElementById('group-list');
   if (!state.groups.length) {
@@ -474,7 +513,7 @@ function renderGroups() {
     return;
   }
   list.innerHTML = '<div class="group-list">' + state.groups.map(group =>
-    '<article class="group-card"><span class="group-icon">⌂</span><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
+    '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><span class="group-icon">⌂</span><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + groupNetLabel(group.id) + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
   ).join('') + '</div>';
 }
 function rowMarkup(tx) {
@@ -1374,13 +1413,13 @@ function renderFriends() {
   const nets = new Map();
   for (const friend of state.friends) {
     const key = friend.groupId + ':' + friend.currency;
-    const net = nets.get(key) || { name:groupFor(friend.groupId)?.name || 'Shared expenses', currency:friend.currency, balance:0, people:0 };
+    const net = nets.get(key) || { groupId:friend.groupId, name:groupFor(friend.groupId)?.name || 'Shared expenses', currency:friend.currency, balance:0, people:0 };
     net.balance += Number(friend.balance || 0);
     net.people += 1;
     nets.set(key, net);
   }
   const netRows = [...nets.values()].filter(net => net.people > 1).map(net =>
-    '<div class="friend-group-net"><span>' + esc(net.name) + ' · ' + esc(net.currency) + ' · net</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : (net.balance > 0 ? 'Owed to you ' : 'You owe ') + money(Math.abs(net.balance), net.currency)) + '</strong></div>'
+    '<div class="friend-group-net" data-open-group="' + esc(net.groupId) + '" role="button" tabindex="0"><span>' + esc(net.name) + ' · ' + esc(net.currency) + ' · net</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : (net.balance > 0 ? 'Owed to you ' : 'You owe ') + money(Math.abs(net.balance), net.currency)) + '</strong></div>'
   ).join('');
   if (netRows) list.insertAdjacentHTML('afterbegin', netRows);
   document.getElementById('shared-count').textContent = state.friends.filter(friend => friend.balance > 0).length;
@@ -1401,7 +1440,7 @@ function renderBudgets() {
     return '<article class="budget-card ' + (remaining < 0 ? 'over-budget' : '') + '"><div class="budget-top"><span class="budget-category"><i style="background:' + (category?.color || '#66a978') + '"></i><strong>' + esc(budget.category) + '</strong></span><span class="budget-actions"><button type="button" data-edit-budget="' + esc(budget.id) + '">Edit</button><button type="button" data-delete-budget="' + esc(budget.id) + '">Delete</button></span></div><div class="budget-amount">' + money(spent, budget.currency) + ' <small>of ' + money(limit, budget.currency) + '</small></div><div class="budget-bar" role="progressbar" aria-label="' + esc(budget.category) + ' budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, percent) + '"><span style="width:' + width + '%"></span></div><div class="budget-caption"><span>' + (remaining >= 0 ? money(remaining, budget.currency) + ' left' : money(Math.abs(remaining), budget.currency) + ' over') + '</span><small>' + percent + '% · ' + new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month:'long', year:'numeric' }) + '</small></div></article>';
   }).join('');
 }
-function renderAll() { renderAccounts(); renderTransactions(); renderLegend(); renderActivities(); renderFriends(); renderBudgets(); renderGroupOptions(); renderGroups(); renderSummary(); }
+function renderAll() { renderAccounts(); renderTransactions(); renderLegend(); renderActivities(); renderFriends(); renderBudgets(); renderGroupOptions(); renderGroups(); renderGroupDetail(); renderSummary(); }
 
 function refreshBudgetCategoryOptions(selected = '') {
   const currency = document.getElementById('budget-currency').value;
@@ -1783,8 +1822,9 @@ function setView(view) {
   document.querySelectorAll('.view-panel').forEach(panel => panel.classList.add('hidden'));
   document.getElementById(view + '-view')?.classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === view));
-  const labels = { overview:'Overview', transactions:'Transactions', accounts:'Accounts', shared:'Shared with you', budgets:'Budgets' };
+  const labels = { overview:'Overview', transactions:'Transactions', accounts:'Accounts', shared:'Shared with you', budgets:'Budgets', group:groupFor(state.openGroupId)?.name || 'Group' };
   document.getElementById('breadcrumb-title').textContent = labels[view] || 'Overview';
+  if (view === 'group') document.querySelector('.nav-item[data-view="shared"]')?.classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
   window.scrollTo({ top:0, behavior:'smooth' });
 }
@@ -2305,11 +2345,30 @@ document.getElementById('history-preview-rows').addEventListener('click', event 
 document.getElementById('group-list').addEventListener('click', event => {
   if (event.target.closest('[data-create-group]')) openGroupModal();
   const button = event.target.closest('[data-use-group]');
-  if (button) openModal('shared', button.dataset.useGroup);
+  if (button) return openModal('shared', button.dataset.useGroup);
+  const card = event.target.closest('[data-open-group]');
+  if (card) openGroup(card.dataset.openGroup);
+});
+document.getElementById('group-list').addEventListener('keydown', event => {
+  const card = event.target.closest('[data-open-group]');
+  if (card && (event.key === 'Enter' || event.key === ' ') && !event.target.closest('button')) { event.preventDefault(); openGroup(card.dataset.openGroup); }
+});
+document.getElementById('group-detail-add').addEventListener('click', event => openModal('shared', event.currentTarget.dataset.useGroup));
+document.getElementById('group-detail-people').addEventListener('click', event => {
+  const button = event.target.closest('[data-settle-member]');
+  if (button && !button.disabled) openSettlementModal(button.dataset.settleMember);
+});
+document.getElementById('group-detail-activity').addEventListener('click', event => {
+  const receipt = event.target.closest('[data-receipt-path]');
+  if (receipt) openPrivateReceipt(receipt.dataset.receiptPath);
+  const edit = event.target.closest('[data-edit-transaction]');
+  if (edit) openTransactionEdit(edit.dataset.editTransaction);
 });
 document.getElementById('friend-list').addEventListener('click', event => {
   const button = event.target.closest('[data-settle-member]');
-  if (button && !button.disabled) openSettlementModal(button.dataset.settleMember);
+  if (button && !button.disabled) return openSettlementModal(button.dataset.settleMember);
+  const net = event.target.closest('[data-open-group]');
+  if (net) openGroup(net.dataset.openGroup);
 });
 document.getElementById('close-settlement-modal').addEventListener('click', closeSettlementModal);
 document.getElementById('cancel-settlement-modal').addEventListener('click', closeSettlementModal);

@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261218-import-profile" />
+    <link rel="stylesheet" href="styles.css?v=20261218-group-detail" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -89,6 +89,8 @@
         <section class="page view-panel hidden" id="accounts-view"><div class="page-heading compact-heading"><div><div class="eyebrow"><span class="eyebrow-dot"></span>YOUR MONEY</div><h1>Accounts</h1><p class="subtitle">Drag accounts into groups and reorder them to fit the way you manage your money.</p></div><div class="account-page-actions"><button class="secondary-button" id="create-account-group" type="button">＋ New group</button><button class="primary-button" id="add-account-page"><span>＋</span> Add account</button></div></div><div class="account-page-list" id="account-page-list"></div></section>
 
         <section class="page view-panel hidden" id="shared-view"><div class="page-heading compact-heading"><div><div class="eyebrow"><span class="eyebrow-dot"></span>YOUR PEOPLE</div><h1>Shared with you</h1><p class="subtitle">Track group expenses from your personal ledger.</p></div><div class="shared-actions"><button class="secondary-button" id="create-group"><span>＋</span> Create group</button><button class="primary-button" id="add-shared-expense"><span>＋</span> Split an expense</button></div></div><div class="shared-summary-row"><article class="shared-stat"><span>You're owed</span><strong id="shared-owed">$0.00</strong><small id="shared-owed-count">No active balances</small></article><article class="shared-stat"><span>You owe</span><strong id="shared-due">$0.00</strong><small id="shared-due-count">No active balances</small></article><article class="shared-stat"><span>Settled this month</span><strong id="settled-total">$0.00</strong><small id="settled-caption">0 repayments this month</small></article></div><div class="panel groups-panel"><div class="panel-heading"><div><h2>Your groups</h2><p>Keep shared expenses organized by household, trip, or event.</p></div></div><div id="group-list"></div></div><div class="panel friends-panel"><div class="panel-heading"><div><h2>Your circle</h2><p>People here do not need a Buddi account.</p></div><button class="subtle-button" id="invite-friend">＋ Add a person</button></div><div id="friend-list"></div></div></section>
+
+        <section class="page view-panel hidden" id="group-view"><div class="page-heading compact-heading"><div><button type="button" class="group-back" data-view="shared">← Shared with you</button><h1 id="group-detail-name">Group</h1><p class="subtitle" id="group-detail-members"></p></div><div class="shared-actions"><button class="primary-button" id="group-detail-add"><span>＋</span> Add expense</button></div></div><div class="shared-summary-row" id="group-detail-totals"></div><div class="panel"><div class="panel-heading"><div><h2>Balances</h2><p>Who owes whom in this group.</p></div></div><div id="group-detail-people"></div></div><div class="panel"><div class="panel-heading"><div><h2>Activity</h2><p id="group-detail-count">Expenses, payments and adjustments in this group.</p></div></div><div id="group-detail-activity"></div></div></section>
 
         <section class="page view-panel hidden" id="budgets-view"><div class="page-heading compact-heading"><div><div class="eyebrow"><span class="eyebrow-dot"></span>SPENDING PLAN</div><h1>Budgets</h1><p class="subtitle">Monthly category limits, tracked in each account currency.</p></div><button class="primary-button" id="add-budget"><span>＋</span> Create a budget</button></div><div class="budget-grid" id="budget-grid"></div></section>
       </main>
@@ -186,7 +188,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-client.js"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="app.js?v=20261218-import-profile"></script>
+    <script src="app.js?v=20261218-group-detail"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

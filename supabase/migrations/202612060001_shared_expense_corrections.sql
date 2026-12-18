@@ -1,0 +1,121 @@
+create or replace function public.update_shared_expense(
+  p_transaction_id uuid,
+  p_description text,
+  p_occurred_at timestamptz,
+  p_amount numeric,
+  p_category text,
+  p_account_id uuid,
+  p_payer_member_id uuid,
+  p_owner_share numeric,
+  p_participant_splits jsonb
+)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  target_owner_id uuid := auth.uid();
+  target_group_id uuid;
+  target_currency text;
+  participant_count integer;
+  participant_total numeric(18, 2);
+  unique_participant_count integer;
+begin
+  if target_owner_id is null then
+    raise exception 'Sign in before editing a shared expense';
+  end if;
+  if length(trim(coalesce(p_description, ''))) = 0
+    or length(trim(coalesce(p_category, ''))) = 0
+    or p_occurred_at is null
+    or p_amount is null
+    or p_amount <= 0
+    or p_owner_share is null
+    or p_owner_share <= 0
+    or p_owner_share >= p_amount
+    or jsonb_typeof(p_participant_splits) is distinct from 'array' then
+    raise exception 'Enter a description, date, category, bill total, owner share, and participant splits';
+  end if;
+
+  select t.group_id, t.currency
+    into target_group_id, target_currency
+    from public.transactions as t
+    where t.id = p_transaction_id
+      and t.owner_id = target_owner_id
+      and t.type = 'shared_expense'
+      and t.status = 'posted'
+    for update;
+  if not found then
+    raise exception 'This shared expense is unavailable or cannot be edited';
+  end if;
+
+  if (p_payer_member_id is null and p_account_id is null)
+    or (p_payer_member_id is not null and p_account_id is not null) then
+    raise exception 'Choose your account when you paid, or a group member when someone else paid';
+  end if;
+  if p_payer_member_id is not null and not exists (
+    select 1 from public.group_members as m
+    where m.id = p_payer_member_id
+      and m.group_id = target_group_id
+      and m.owner_id = target_owner_id
+  ) then
+    raise exception 'The payer must belong to this group';
+  end if;
+  if p_account_id is not null and not exists (
+    select 1 from public.accounts as a
+    where a.id = p_account_id
+      and a.owner_id = target_owner_id
+      and a.currency = target_currency
+  ) then
+    raise exception 'Choose an account in the shared expense currency';
+  end if;
+
+  select count(*), count(distinct s.group_member_id), coalesce(sum(s.share_amount), 0)
+    into participant_count, unique_participant_count, participant_total
+    from jsonb_to_recordset(p_participant_splits) as s(group_member_id uuid, share_amount numeric)
+    join public.group_members as m
+      on m.id = s.group_member_id
+      and m.group_id = target_group_id
+      and m.owner_id = target_owner_id
+    where s.share_amount > 0;
+  if participant_count = 0
+    or participant_count <> jsonb_array_length(p_participant_splits)
+    or participant_count <> unique_participant_count
+    or p_owner_share + participant_total <> p_amount then
+    raise exception 'Participant shares must be positive, unique, in this group, and sum with your share to the bill total';
+  end if;
+
+  update public.transactions as t
+    set description = trim(p_description),
+        occurred_at = p_occurred_at,
+        amount = p_amount,
+        category = trim(p_category),
+        account_id = p_account_id,
+        payer_member_id = p_payer_member_id,
+        updated_at = now()
+    where t.id = p_transaction_id
+      and t.owner_id = target_owner_id;
+
+  delete from public.transaction_splits as s
+    where s.transaction_id = p_transaction_id
+      and s.owner_id = target_owner_id;
+
+  insert into public.transaction_splits (
+    transaction_id, owner_id, group_id, group_member_id, is_owner, share_amount
+  )
+  values (
+    p_transaction_id, target_owner_id, target_group_id, null, true, p_owner_share
+  );
+
+  insert into public.transaction_splits (
+    transaction_id, owner_id, group_id, group_member_id, is_owner, share_amount
+  )
+  select p_transaction_id, target_owner_id, target_group_id,
+         s.group_member_id, false, s.share_amount
+    from jsonb_to_recordset(p_participant_splits) as s(group_member_id uuid, share_amount numeric);
+end;
+$$;
+
+revoke all on function public.update_shared_expense(uuid, text, timestamptz, numeric, text, uuid, uuid, numeric, jsonb)
+  from public, anon;
+grant execute on function public.update_shared_expense(uuid, text, timestamptz, numeric, text, uuid, uuid, numeric, jsonb)
+  to authenticated;

@@ -1,6 +1,6 @@
 # Buddi data model proposal
 
-Status: initial schema migration applied successfully to the local Supabase stack. A browser-local, read-only workbook preview now checks the proposed mapping, but no workbook rows have been imported and no hosted Supabase project is connected. Review the open currency, account-mapping, and duplicate-handling decisions below before enabling writes. See [SQL migration](supabase/migrations/202611080001_initial_schema.sql).
+Status: local Supabase has the schema, import-batch metadata, and transaction-level source keys applied. The browser preview can import approved supported rows and create missing accounts by source name and currency. No workbook rows have been imported and no hosted Supabase project is connected. New accounts start at zero; imported history does not infer an opening balance. See migrations in `supabase/migrations/`.
 
 ## What the reviewed exports tell us
 
@@ -14,18 +14,18 @@ The newly supplied 2026 workbook has 406 source rows, including personal expense
 | `Transfer-Out` + `Transfer-In` | Two mirrored account legs for one transfer. The 2026 export has 75 of each (75 pairs); the earlier export had 58 pairs. Store one canonical transfer with source and destination account IDs; create both account balance effects from that record. |
 | `Accounts` and `Category` on transfer rows | The row's account and its counterpart account, rather than an expense category. Normalize these into `source_account_id` and `destination_account_id`. |
 | `Category` on expense/income rows | Expense/income category. Keep category and account as separate fields. |
-| `Note` | Preserve as a memo or fallback description when `Description` is blank. When both legs have a note, equal notes disambiguate same-date, same-amount transfer pairs. In the 2026 export this uniquely resolves three otherwise ambiguous pairs. |
-| `Splitwise` pseudo-account | It is a clearing representation for shared balances, not a personal cash account. A transfer from a personal account to `Splitwise` with a person's name in `Note` increases the amount that person owes the owner; the reverse direction records a repayment and reduces that receivable. Store one shared-balance movement per mirrored pair. Owner mapped `Other` to Alex and identified the Store cashback transfer as a purchase refund. |
-| Expenses recorded to `Splitwise` | Owner asked to provisionally assign these to Alex for the prototype. Preserve each full bill amount as a shared-expense draft and flag the participant split for manual adjustment; do not infer Alex's exact share from the export. |
-| `Balance Update` on `Splitwise` | Owner identified a small row as a manual shared-balance adjustment with unknown origin. Preserve its direction and reason; the shared-ledger adjustment needs a supported database transaction type before import. |
+| `Note` | Preserve as a memo or fallback description when `Description` is blank. When both legs have a note, equal notes disambiguate same-date, same-amount transfer pairs. |
+| Shared-balance pseudo-account (for example an account named after a bill-splitting app) | A clearing representation for shared balances, not a personal cash account. The owner names these accounts in a local, git-ignored import profile (`importer.local.js`; see `importer.local.example.js`). A transfer from a personal account to it with a person's name in `Note` increases the amount that person owes the owner; the reverse direction records a repayment and reduces that receivable. Store one shared-balance movement per mirrored pair, with the personal account movement on the same canonical transaction. The profile can map note values to people and mark specific repayments as purchase refunds. |
+| Expenses recorded on a shared-balance account | When the profile names who paid them, they are the owner's own expenses paid by that person. Import each as a posted shared expense paid by that person with a single owner split for the full bill: it counts fully in personal spending and its category, moves no personal account, and adds the full amount to what the owner owes the payer. The owner can edit one later if it was actually split. Without a named payer they stay in review. |
+| `Balance Update` on a shared-balance account | A shared-balance adjustment. Preserve its direction as a separate shared-ledger adjustment; do not invent a personal-account movement. The owner may later assign it to the person it applies to. |
 | `Amount` + `Currency` | Original amount and currency. Preserve the source values exactly. |
 | `USD` | USD-equivalent snapshot. Preserve it as a historical converted value; do not recompute historical values using today's exchange rate. |
 | `Balance Update` category | Owner confirmed this is an account-balance adjustment, separate from income and expense reporting. Normalize as `balance_adjustment`; preserve the source row's direction (`Income` increases the account, `Exp.` decreases it) while excluding it from income/expense totals. |
-| `Splitwise` on older transfer exports | A counterpart account label. It does not identify the group, members, or each person's share by itself. The 2026 export does not contain a `Splitwise` column; its pseudo-account appears in `Accounts`, with the transfer counterpart in `Category`. |
+| Counterpart / tag column | A counterpart account label on some exports. It does not identify the group, members, or each person's share by itself. When absent, the transfer counterpart may appear in `Category`. |
 | `Accounts.1` | A second field with a duplicate header and numeric values. Its business meaning is unclear; exclude from the canonical model until the owner explains it. |
 | `Subcategory` | Empty in the reviewed export; make optional and do not require it for the MVP. |
 
-For the 2026 workbook, date, direction, account pair, native amount, currency, and USD-equivalent values reconcile across all 75 transfer pairs. The three pairs sharing the same date and amount are distinguishable by matching `Note` values. This supports saving each transfer once and applying one debit plus one credit, subject to confirming account mappings and opening balances.
+For the 2026 workbook, date, direction, account pair, native amount, currency, and USD-equivalent values reconcile across all 75 transfer pairs. The three pairs sharing the same date and amount are distinguishable by matching `Note` values. This supports saving each transfer once and applying one debit plus one credit. Missing source accounts should be created by name and currency; opening balances still need a reconciliation rule.
 
 ## Entity relationships
 
@@ -58,7 +58,7 @@ erDiagram
 
 ### `accounts`
 
-- `id`, `owner_id`, `name`, `currency`, `opening_balance`, `is_active`
+- `id`, `owner_id`, `name`, owner-defined `group_name`, `currency`, `opening_balance`, `is_active`
 - The app calculates a current balance from the opening balance and posted account movements. It does not overwrite the opening balance when a transaction is added.
 
 ### `groups` and `group_members`
@@ -77,6 +77,7 @@ One canonical record per event. Suggested columns:
 - Money: `amount`, `currency`, optional `usd_amount_snapshot`, optional `usd_rate_snapshot`
 - Personal classification: optional `category_id`, optional `account_id`
 - Transfers: optional `source_account_id`, `destination_account_id`
+- Import provenance: nullable `import_batch_id` and `import_source_row_number`; a unique batch/source-row key prevents a retry from duplicating the transaction.
 - Shared expense: optional `group_id`, `payer_member_id`, and the account used only when the owner paid
 - Settlement: `type` (`settlement_received` or `settlement_paid`), optional `group_id`, `counterparty_member_id`, and `account_id`
 
@@ -101,16 +102,33 @@ Use an exact decimal type in the database, not binary floating point. The initia
 - `id`, `owner_id`, `transaction_id`, `private_storage_path`, `mime_type`, `created_at`
 - Keep receipt objects private and authorize access through the owner's session. Store AI extraction suggestions only as draft data until confirmed.
 
+### Import metadata: `import_batches` and `import_rows`
+
+- `import_batches` stores owner, lowercase SHA-256 of the source file, format, selected worksheet, column-mapping configuration/version, status, row counts, and timestamps.
+- A unique `(owner_id, source_sha256)` key makes the same source file resume or return its existing batch rather than create a second import.
+- `import_rows` stores the batch/owner, worksheet and source row number, review/import outcome, a machine-readable outcome code, and an optional link to the resulting transaction.
+- A unique `(import_batch_id, source_sheet, source_row_number)` key prevents one source row from being recorded twice within a batch.
+- Keep workbook bytes and original/unapproved cell values in browser memory only. Persist approved normalized transactions and minimal provenance; do not place descriptions, raw rows, or free-text errors in import metadata.
+- Both tables have owner-scoped RLS. The initial migration grants authenticated users select/insert/update and no delete; deletion/recovery behavior can be designed with the import UI later.
+
+The import metadata migration is `supabase/migrations/202612070001_import_batches.sql`. It has been applied to the local Supabase stack. Owner-level access and duplicate-batch behavior still need application-level validation before importing source rows.
+
 ## Account and report calculations
 
 - Personal expense: debit its selected account; add the full amount to expense reporting.
 - Personal income: credit its selected account; add the full amount to income reporting.
-- Purchase refund: credit the account and reduce expense reporting when matched to the original purchase; do not count the refund as ordinary income. The workbook's Store refund is one cent different from a same-day Store cashback income row, so duplicate review is required.
+- Purchase refund: credit the account and reduce expense reporting when matched to the original purchase; do not count the refund as ordinary income. A refund that differs by a few cents from a same-day cashback income row needs duplicate review.
 - Transfer: debit the source account and credit the destination account; affect neither income nor expense reporting.
 - Balance adjustment: increase or decrease the selected account using the recorded direction; affect neither income nor expense reporting.
 - Shared bill paid by owner: debit the selected account by the full bill; report only the owner's split as personal expense; add other participants' shares to receivables.
 - Shared bill paid by someone else: no owner account movement; report the owner's split as personal expense; add the owner's amount owed to that payer.
+- Expense paid entirely for the owner by someone else: a shared expense with the payer and only an owner split equal to the bill. Report the full amount as personal expense in its category and add it to what the owner owes the payer.
+- Shared-balance adjustment: may name the group member it applies to (an increase means they owe the owner more). Without a person it stays an unassigned shared-ledger adjustment.
+- Multi-currency accounts: accounts with the same name in one group are shown as one account with a balance per currency and an approximate USD total from each movement's stored USD snapshot (never a current rate). A user setting for the total and its rate source is planned.
 - Received/paid settlement: post a personal account credit/debit and reduce the matching group balance; exclude it from income/expense reports.
+- Shared-balance receivable: debit the named personal account and increase the named person's receivable in one canonical transaction; it is neither a transfer to a real account nor ordinary expense/income.
+- Purchase refund: credit the destination personal account and subtract from personal spending; keep a possible matching cashback row in review to prevent double counting.
+- Shared-balance adjustment: preserve the direction without changing a personal account or assigning an unknown person.
 - Balance correction: use a dedicated `balance_adjustment` type and preserve whether it increases or decreases the account. Do not classify it as income/expense.
 
 ## Security and service boundary
@@ -123,8 +141,8 @@ Use an exact decimal type in the database, not binary floating point. The initia
 ## Decisions to close before production use and any historical import
 
 1. What is the meaning of the numeric `Accounts.1` duplicate field? Until resolved, ignore it for import.
-2. Does the owner need historical group/member/split data migrated, or should the MVP start with new group records only? The reviewed export's `Splitwise` label does not contain those details.
+2. Does the owner need historical group/member/split data migrated, or should the MVP start with new group records only? A shared-balance account label alone does not contain those details.
 3. Which exchange-rate source and precision should be used for new PEN-to-USD snapshots? Preserve the export's existing `USD` values during any later import.
 4. Are cross-currency transfers allowed, and if so, how are both account-side amounts, rate, and fees recorded?
 
-The owner has confirmed how `Balance Update` is classified. Its direction can be carried over from the existing `Income/Expense` field, but a later import preview should verify the resulting balances before finalizing. Other open items are schema/import decisions, not blockers for a local prototype.
+The owner has confirmed how `Balance Update` is classified. Its direction can be carried over from the existing `Income/Expense` field. Imported expenses on a shared-balance account are posted as paid by the person the profile names; the owner can edit any that were actually split.

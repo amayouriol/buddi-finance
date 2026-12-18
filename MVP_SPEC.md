@@ -17,7 +17,7 @@ The owner can open Buddi from a phone home-screen icon, record personal and shar
 - Guided first use: configure personal accounts, create or skip a group, and record a first transaction. Help can be reopened from the app.
 - Personal ledger entries: expense, income, transfers between personal accounts, and balance adjustments, with date, description, category where applicable, amount, currency, and account(s). Balance adjustments change an account balance but are excluded from income/expense reports.
 - Edit personal account names and opening balances. Lock the currency after any transaction references the account so historical amounts remain consistent.
-- Edit posted personal expenses, income, balance adjustments, and transfers. Shared-expense and settlement corrections need a dedicated flow to keep their linked splits and balances consistent.
+- Edit posted personal expenses, income, balance adjustments, transfers, shared expenses, and settlements. Shared-expense edits update the bill and splits atomically; settlement edits update the payment while preserving its linked balance and account movement.
 - Shared expense entries: group, total, category, participants, payer, and editable owner share. Default to an equal split.
 - Shared debt tracking and partial or full repayments, reflected as account movements without double-counting as income or expenses.
 - Natural language voice/text and receipt-photo assistance using a free-tier AI experiment, after cloud storage and permissions are in place. AI creates a draft; the owner must review and confirm before a transaction is saved.
@@ -125,13 +125,17 @@ These are hypotheses to validate with the owner, not launch promises:
 
 ## Delivery sequence
 
-1. Validate this behavior and the accounting examples against the owner's export, using anonymized examples in project artifacts.
-2. Finalize the schema, currency/reconciliation approach, SMS provider/country cost, and Supabase security policies.
-3. Build the mobile PWA shell, guided setup, phone auth, and cloud-backed personal ledger.
-4. Complete groups, shared payer/split logic, and settlement movements; reconcile acceptance examples.
-5. Add the AI server function and text/voice drafts; then receipt photos and private storage. The authenticated text/voice and receipt draft functions, editable forms, and private receipt attachments are now implemented.
-6. Have the owner use it on their phone, fix observed friction, and only commit when the owner asks.
+The current implementation order is import-first, following the [Notion Roadmap & Build Plan](https://app.notion.com/p/42176fb218278139b291d963e25a97fb?pvs=204). See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for current status, detailed exits, and future commit checkpoints.
+
+1. Lock workbook mapping and account-opening-balance rules; keep ambiguous source fields reviewable.
+2. Add private, RLS-protected import batches, source-row provenance, and idempotency.
+3. Complete CSV/XLSX worksheet and column mapping with a no-write preview.
+4. Add row editing, exclusion, approval, and explicit validation before import.
+5. Persist approved rows safely and refresh the local dashboard.
+6. Reconcile an anonymized workbook and prepare the local importer for owner testing. Commit only when the owner asks.
+
+Shared expenses, settlements, budgets, and AI drafts already exist in the prototype. Treat them as implemented supporting features; defer further expansion until the importer reaches the test-ready exit.
 
 ## Current prototype boundary
 
-The repository now includes an installable PWA shell, guided first-use setup, editable personal accounts, personal and shared expenses, income, same-currency transfers, balance adjustments, monthly category budgets, partial or full settlement recording, editable AI-assisted text/voice/receipt drafts, private receipt attachments in local Supabase Storage, and a read-only browser preview for Excel/CSV history files. Account name and opening balance can be edited; a database guard prevents currency changes once transactions reference an account. Budget progress uses personal expenses and the owner's share of shared expenses, separated by currency. Transfers update both accounts without affecting income or spending; adjustments change the balance without entering either report; repayments update the shared balance and account without being counted as income or expense. AI drafts require a user-provided local Gemini key, an explicit send action, and never save automatically. Google free-tier requests may be used to improve products, so prototype evaluation should use sample descriptions and receipts. Local sign-in uses email one-time codes captured by Mailpit as a temporary development path; phone OTP still needs an SMS provider. No hosted project, historical import, or cross-currency transfers are connected yet.
+The repository now includes an installable PWA shell, guided first-use setup, editable personal accounts, personal and shared expenses, income, same-currency transfers, balance adjustments, monthly category budgets, partial or full settlement recording, editable AI-assisted text/voice/receipt drafts, private receipt attachments in local Supabase Storage, and an explicit idempotent local Excel/CSV history import. Account name and opening balance can be edited; a database guard prevents currency changes once transactions reference an account. Budget progress uses personal expenses and the owner's share of shared expenses, separated by currency. Transfers update both accounts without affecting income or spending; adjustments change the balance without entering either report; repayments update the shared balance and account without being counted as income or expense. Posted shared expenses can be corrected through an atomic update to the bill and its splits, and settlement edits update the payment while preserving its linked balance and account movement. Splitwise receivables/repayments and purchase refunds import into their correct ledger effects; shared expenses with unknown splits remain editable drafts until confirmed. AI drafts require a user-provided local Gemini key, an explicit send action, and never save automatically. Google free-tier requests may be used to improve products, so prototype evaluation should use sample descriptions and receipts. Local sign-in uses email one-time codes captured by Mailpit as a temporary development path; phone OTP still needs an SMS provider. No hosted project or cross-currency transfers are connected yet.

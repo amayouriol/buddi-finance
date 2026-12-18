@@ -38,9 +38,13 @@ The user wants fewer taps and eventually wants to record transactions by natural
 - Shared groups can be created separately and reused from the shared-expense view or entry form.
 - Shared-entry form supports payer selection, participants, editable personal share, and a split preview.
 - Saving personal/shared entries updates the local Supabase ledger and person-level balances.
-- Account creation/editing, monthly category budgets, and partial or full settlement movements are connected. Account name and opening balance can be changed; currency locks after transaction history exists. Budget progress includes personal expenses and the owner's share of shared expenses, by currency. Repayments update the related group balance and selected personal account without changing income or expense totals. Broader dashboard insights remain incomplete; reminder delivery is not connected.
-- Income, same-currency transfers, and balance adjustments are supported in the personal transaction form and can be edited after saving. Shared expenses and settlements still need a linked edit/correction flow. Cross-currency transfer rules remain open.
+- Account creation/editing, owner-defined account groups, monthly category budgets, and partial or full settlement movements are connected. Account name, group, and opening balance can be changed; currency locks after transaction history exists. Budget progress includes personal expenses and the owner's share of shared expenses, by currency. Repayments update the related group balance and selected personal account without changing income or expense totals. Broader dashboard insights remain incomplete; reminder delivery is not connected.
+- Income, same-currency transfers, and balance adjustments are supported in the personal transaction form and can be edited after saving. Posted shared expenses can also be corrected: the bill, payer/account movement, owner share, and participant splits update atomically. Repayments can be edited while keeping the account movement and shared balance in sync. Cross-currency transfer rules remain open.
 - Local email authentication uses Supabase and Mailpit; text/voice and receipt AI drafts use local Edge Functions and require a user-provided key. Receipt images are only sent to the provider after an explicit action. Phone sign-in, multi-user sync, and bank connections are not implemented.
+
+## Current build priority
+
+The Notion Roadmap & Build Plan is the current delivery-order reference. The local build is completing a reviewable, idempotent CSV/XLSX import flow before the owner begins testing. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the ordered milestones and future commit checkpoints.
 
 ## Working agreement
 

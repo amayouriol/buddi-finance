@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#F4F6F8" />
+    <meta name="theme-color" content="#F8F9FA" />
     <meta name="description" content="Buddi brings your budget and shared expenses together." />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="assets/buddi-icon.svg" type="image/svg+xml" />
@@ -11,8 +11,8 @@
     <title>Buddi — Budgeting, together</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261218-import-sync" />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css?v=20261220-design-system" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -188,7 +188,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="supabase-client.js"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="app.js?v=20261218-import-sync"></script>
+    <script src="app.js?v=20261220-design-system"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

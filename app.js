@@ -2,10 +2,10 @@ const db = window.buddiSupabase;
 const state = { user: null, accounts: [], groups: [], members: [], transactions: [], attachments: [], budgets: [], editingBudgetId: null, editingAccountId: null, editingTransactionId: null, editingSettlementId: null, friends: [], pendingReceipt: null, receiptPreviewUrl: null, entryKind: 'personal_expense', spendCurrency: null, myShareEdited: false, settlementMemberId: null, settlementCurrency: null, authStep: 'email', onboardingCompleted: false, onboardingStep: 0, onboardingFinishing: false };
 let installPrompt = null;
 const categories = [
-  { name: 'Groceries', color: '#6eaa7d', icon: '🛒' }, { name: 'Eating Out', color: '#e8bb64', icon: '🍽' },
-  { name: 'Transport', color: '#8da5c9', icon: '↗' }, { name: 'House', color: '#d8917c', icon: '⌂' },
-  { name: 'Fun', color: '#a18dc2', icon: '✳' }, { name: 'Life style', color: '#94aaa0', icon: '•' },
-  { name: 'Utilities', color: '#9aa6b8', icon: '⌁' }, { name: 'Other expense', color: '#b4a28f', icon: '•' }
+  { name: 'Groceries', color: '#D4F038', icon: '🛒' }, { name: 'Eating Out', color: '#121417', icon: '🍽' },
+  { name: 'Transport', color: '#64748B', icon: '↗' }, { name: 'House', color: '#AEB6C1', icon: '⌂' },
+  { name: 'Fun', color: '#3E4654', icon: '✳' }, { name: 'Life style', color: '#D5DAE0', icon: '•' },
+  { name: 'Utilities', color: '#8A94A3', icon: '⌁' }, { name: 'Other expense', color: '#E6E9ED', icon: '•' }
 ];
 let xlsxLoadPromise = null;
 let historyPreviewContext = null;
@@ -1589,7 +1589,7 @@ function renderLegend() {
   document.getElementById('chart-total').textContent = money(total, state.spendCurrency);
   if (!active.length) {
     document.getElementById('category-legend').innerHTML = '<div class="empty-state">Your category breakdown will appear here.</div>';
-    document.getElementById('spend-donut').style.background = 'conic-gradient(#e9eee9 0 100%)';
+    document.getElementById('spend-donut').style.background = 'conic-gradient(#EDEFF2 0 100%)';
     return;
   }
   let stop = 0;
@@ -1640,7 +1640,7 @@ function renderBudgets() {
     const width = Math.min(100, percent);
     const remaining = limit - spent;
     const category = categories.find(item => item.name === budget.category);
-    return '<article class="budget-card ' + (remaining < 0 ? 'over-budget' : '') + '"><div class="budget-top"><span class="budget-category"><i style="background:' + (category?.color || '#66a978') + '"></i><strong>' + esc(budget.category) + '</strong></span><span class="budget-actions"><button type="button" data-edit-budget="' + esc(budget.id) + '">Edit</button><button type="button" data-delete-budget="' + esc(budget.id) + '">Delete</button></span></div><div class="budget-amount">' + money(spent, budget.currency) + ' <small>of ' + money(limit, budget.currency) + '</small></div><div class="budget-bar" role="progressbar" aria-label="' + esc(budget.category) + ' budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, percent) + '"><span style="width:' + width + '%"></span></div><div class="budget-caption"><span>' + (remaining >= 0 ? money(remaining, budget.currency) + ' left' : money(Math.abs(remaining), budget.currency) + ' over') + '</span><small>' + percent + '% · ' + new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month:'long', year:'numeric' }) + '</small></div></article>';
+    return '<article class="budget-card ' + (remaining < 0 ? 'over-budget' : '') + '"><div class="budget-top"><span class="budget-category"><i style="background:' + (category?.color || '#D4F038') + '"></i><strong>' + esc(budget.category) + '</strong></span><span class="budget-actions"><button type="button" data-edit-budget="' + esc(budget.id) + '">Edit</button><button type="button" data-delete-budget="' + esc(budget.id) + '">Delete</button></span></div><div class="budget-amount">' + money(spent, budget.currency) + ' <small>of ' + money(limit, budget.currency) + '</small></div><div class="budget-bar" role="progressbar" aria-label="' + esc(budget.category) + ' budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, percent) + '"><span style="width:' + width + '%"></span></div><div class="budget-caption"><span>' + (remaining >= 0 ? money(remaining, budget.currency) + ' left' : money(Math.abs(remaining), budget.currency) + ' over') + '</span><small>' + percent + '% · ' + new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month:'long', year:'numeric' }) + '</small></div></article>';
   }).join('');
 }
 function renderAll() { renderAccounts(); renderTransactions(); renderLegend(); renderActivities(); renderFriends(); renderBudgets(); renderGroupOptions(); renderGroups(); renderGroupDetail(); renderSummary(); }

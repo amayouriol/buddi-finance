@@ -102,13 +102,24 @@ async function ensureStarterAccount() {
   if (inserted.error) throw inserted.error;
 }
 
+// The API returns at most 1000 rows per request, so long histories are read page by page.
+async function selectAll(buildQuery, pageSize = 1000) {
+  const rows = [];
+  for (let from = 0; ; from += pageSize) {
+    const result = await buildQuery().range(from, from + pageSize - 1);
+    if (result.error) return result;
+    rows.push(...result.data);
+    if (result.data.length < pageSize) return { data:rows, error:null };
+  }
+}
+
 async function loadWorkspaceData() {
   const results = await Promise.all([
     db.from('accounts').select('*').eq('is_active', true).order('created_at'),
     db.from('groups').select('*').order('created_at', { ascending:false }),
     db.from('group_members').select('*').order('created_at'),
-    db.from('transactions').select('*').or('status.eq.posted,and(status.eq.draft,capture_source.eq.import)').order('occurred_at', { ascending:false }),
-    db.from('transaction_splits').select('*'),
+    selectAll(() => db.from('transactions').select('*').or('status.eq.posted,and(status.eq.draft,capture_source.eq.import)').order('occurred_at', { ascending:false }).order('id')),
+    selectAll(() => db.from('transaction_splits').select('*').order('id')),
     db.from('attachments').select('id, transaction_id, storage_path, mime_type'),
     db.from('budgets').select('*').order('category')
   ]);
@@ -1022,10 +1033,10 @@ function historyDifferences(sheet, saved) {
 // rows already in Buddi. Nothing about the new file is sent to the database here.
 async function loadImportedLedger() {
   const results = await Promise.all([
-    db.from('transactions').select('*').eq('capture_source', 'import'),
+    selectAll(() => db.from('transactions').select('*').eq('capture_source', 'import').order('id')),
     db.from('accounts').select('*'),
     db.from('group_members').select('*'),
-    db.from('transaction_splits').select('*')
+    selectAll(() => db.from('transaction_splits').select('*').order('id'))
   ]);
   for (const result of results) if (result.error) throw result.error;
   const [transactions, accounts, members, splits] = results.map(result => result.data || []);

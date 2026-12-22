@@ -28,7 +28,7 @@
       <h2>What Buddi stores</h2>
       <ul>
         <li><strong>Your Google account basics.</strong> When you sign in with Google, Buddi receives your name, email address and profile picture. It uses them only to identify your account and to match invitations. It cannot see your Gmail, contacts, calendar or files.</li>
-        <li><strong>What you enter.</strong> Accounts and balances you type, transactions, budgets, groups, the names of people you split with, bill details, receipt photos, your settings, and your conversation with Buddy Chat until you press Clear.</li>
+        <li><strong>What you enter.</strong> Accounts and balances you type, transactions, budgets, groups, the names of people you split with, bill details, receipt photos, your settings, and your conversation with Buddy Chat until you press Clear. If you import a history file, it is read in your browser: Buddi saves the rows you approve, the names of its columns and a fingerprint that recognizes the file, not the file itself.</li>
         <li><strong>On your device.</strong> Your sign-in session, some settings and a copy of your chat are kept in your browser. Pictures you make to share a bill are created on your device and go only where you send them.</li>
       </ul>
       <p>Buddi never connects to your bank and does not ask for card numbers or bank passwords.</p>
@@ -45,7 +45,7 @@
         <li><strong>Supabase</strong> stores the database, the receipt photos and the sign-in accounts, on servers in the United States.</li>
         <li><strong>Google Sign-In</strong> confirms who you are.</li>
         <li><strong>Google Gemini</strong> powers the AI features. It receives the text, recording or receipt photo you submit, including any names in it, the questions you ask and your category names. When you write the name of an expense that Buddi does not recognize, that name is also sent, to suggest its type and category. Gemini does not receive your balances or your list of transactions.</li>
-        <li><strong>GitHub Pages</strong> and <strong>Google Fonts</strong> deliver the page. Like any website, they receive your IP address when it loads.</li>
+        <li><strong>GitHub Pages</strong> and <strong>Google Fonts</strong> deliver the page. Like any website, they receive your IP address when it loads. SheetJS receives it too when you import a file, because it provides the spreadsheet reader; it does not receive your file.</li>
       </ul>
       <p>Buddi may use the free version of Gemini. With it, Google can use what is sent to improve its products, and human reviewers may read it. Do not include sensitive information in a recording, a photo, a question or the name of an expense. See the <a href="https://ai.google.dev/gemini-api/terms">Gemini API terms</a>.</p>
 

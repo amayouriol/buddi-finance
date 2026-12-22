@@ -1061,30 +1061,41 @@ function loadSpreadsheetParser() {
   return xlsxLoadPromise;
 }
 
-function normalizeImportHeader(value) { return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function normalizeImportHeader(value) { return String(value ?? '').normalize('NFD').trim().toLowerCase().replace(/[^a-z0-9]/g, ''); }
 
-function parseImportDate(value, XLSX) {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return String(value.getFullYear()).padStart(4, '0') + '-' + String(value.getMonth() + 1).padStart(2, '0') + '-' + String(value.getDate()).padStart(2, '0');
+const IMPORT_SHORT_DATE = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/;
+// 05/12 is May or December depending on the country. The column tells which one when some day is above 12; otherwise the owner chooses.
+function importDateOrder(values) {
+  const short = values.map(value => typeof value === 'string' ? value.trim().match(IMPORT_SHORT_DATE) : null).filter(Boolean);
+  const dayFirst = short.some(match => Number(match[1]) > 12), monthFirst = short.some(match => Number(match[2]) > 12);
+  return { needed:short.length > 0, order:dayFirst === monthFirst ? '' : dayFirst ? 'dmy' : 'mdy', example:short[0]?.[0] || '' };
+}
+
+function parseImportDate(value, XLSX, order = 'mdy') {
+  const build = (year, month, day) => {
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : '';
+  };
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return build(value.getFullYear(), value.getMonth() + 1, value.getDate());
   if (typeof value === 'number') {
     const parts = XLSX.SSF.parse_date_code(value);
-    if (parts) return String(parts.y).padStart(4, '0') + '-' + String(parts.m).padStart(2, '0') + '-' + String(parts.d).padStart(2, '0');
-    return '';
+    return parts ? build(parts.y, parts.m, parts.d) : '';
   }
   const text = String(value ?? '').trim();
   const iso = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
-  if (iso) return iso[1] + '-' + String(iso[2]).padStart(2, '0') + '-' + String(iso[3]).padStart(2, '0');
-  const us = text.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})/);
-  if (us) {
-    const year = Number(us[3]) < 100 ? (Number(us[3]) < 70 ? 2000 + Number(us[3]) : 1900 + Number(us[3])) : Number(us[3]);
-    return String(year).padStart(4, '0') + '-' + String(us[1]).padStart(2, '0') + '-' + String(us[2]).padStart(2, '0');
+  if (iso) return build(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const short = text.match(IMPORT_SHORT_DATE);
+  if (short) {
+    const year = Number(short[3]) < 100 ? Number(short[3]) + (Number(short[3]) < 70 ? 2000 : 1900) : Number(short[3]);
+    return order === 'dmy' ? build(year, Number(short[2]), Number(short[1])) : build(year, Number(short[1]), Number(short[2]));
   }
-  const parsed = Date.parse(text);
-  return Number.isNaN(parsed) ? '' : new Date(parsed).toISOString().slice(0, 10);
+  const parsed = /[a-z]/i.test(text) ? new Date(text) : new Date(NaN);
+  return Number.isNaN(parsed.getTime()) ? '' : build(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
 }
 
 function parseImportNumber(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  let text = String(value ?? '').trim().replace(/[\s$£€]/g, '');
+  let text = String(value ?? '').trim().replace(/S\/\.?|US\$|USD|PEN/gi, '').replace(/[\s$£€]/g, '');
   if (!text) return null;
   const negativeParens = /^\(.*\)$/.test(text);
   text = text.replace(/[()]/g, '');
@@ -1097,7 +1108,12 @@ function parseImportNumber(value) {
 }
 
 function importType(flowValue, categoryValue) {
-  const flow = String(flowValue ?? '').trim().toLowerCase().replace(/[^a-z]/g, '');
+  const flow = String(flowValue ?? '').normalize('NFD').trim().toLowerCase().replace(/[^a-z]/g, '');
+  // Records with other people need their split, so a file cannot bring them in.
+  if (/^(shared|repayment|purchaserefund)/.test(flow)) return 'unknown';
+  if (['transfer', 'transferencia'].includes(flow)) return 'transfer';
+  if (['balanceincrease', 'startingbalance', 'openingbalance'].includes(flow)) return 'balance_adjustment_increase';
+  if (flow === 'balancedecrease') return 'balance_adjustment_decrease';
   const category = String(categoryValue ?? '').trim().toLowerCase().replace(/[^a-z]/g, '');
   if (flow.includes('transferout') || flow === 'outgoingtransfer') return 'transfer_out';
   if (flow.includes('transferin') || flow === 'incomingtransfer') return 'transfer_in';
@@ -1106,8 +1122,8 @@ function importType(flowValue, categoryValue) {
     if (flow === 'exp' || flow.includes('expense')) return 'balance_adjustment_decrease';
     return 'unknown';
   }
-  if (flow.includes('income')) return 'income';
-  if (flow === 'exp' || flow.includes('expense')) return 'personal_expense';
+  if (flow.includes('income') || flow === 'ingreso') return 'income';
+  if (flow === 'exp' || flow.includes('expense') || ['gasto', 'egreso'].includes(flow)) return 'personal_expense';
   return 'unknown';
 }
 
@@ -1124,17 +1140,45 @@ const importProfile = Object.assign({
 const isSharedBalanceAccount = name => importProfile.sharedBalanceAccounts.some(item => item.toLowerCase() === String(name || '').toLowerCase());
 
 const historyFields = [
-  { key:'period', label:'Date', aliases:['period', 'date', 'transactiondate'] },
-  { key:'incomeexpense', label:'Type', aliases:['incomeexpense', 'type', 'transactiontype', 'flow'] },
-  { key:'amount', label:'Amount', aliases:['amount', 'value', 'total'] },
-  { key:'currency', label:'Currency', aliases:['currency', 'curr'] },
-  { key:'accounts', label:'Account', aliases:['accounts', 'account', 'accountname'] },
-  { key:'category', label:'Category', aliases:['category'] },
-  { key:'description', label:'Description', aliases:['description', 'memo', 'merchant'] },
-  { key:'note', label:'Note / person', aliases:['note', 'notes', 'person', 'counterparty'] },
-  { key:'usd', label:'Historical USD value', aliases:['usd', 'usdamount'] },
-  { key:'splitwise', label:'Counterpart account / tag', aliases:['splitwise', 'tag', 'counterpart'] }
+  { key:'period', label:'Date', aliases:['period', 'date', 'transactiondate', 'fecha'] },
+  { key:'incomeexpense', label:'Type', aliases:['incomeexpense', 'type', 'transactiontype', 'flow', 'tipo'] },
+  { key:'amount', label:'Amount', aliases:['amount', 'totalamount', 'value', 'total', 'monto', 'importe'] },
+  { key:'currency', label:'Currency', aliases:['currency', 'curr', 'moneda', 'divisa'] },
+  { key:'accounts', label:'Account', aliases:['accounts', 'account', 'accountname', 'cuenta'] },
+  { key:'category', label:'Category', aliases:['category', 'categoria'] },
+  { key:'description', label:'Description', aliases:['description', 'memo', 'merchant', 'descripcion', 'detalle', 'concepto'] },
+  { key:'toaccount', label:'To account', aliases:['toaccount', 'destinationaccount', 'cuentadestino', 'cuentadedestino'] },
+  { key:'toamount', label:'To amount', aliases:['toamount', 'receivedamount', 'amountreceived', 'montodestino', 'montorecibido'] },
+  { key:'tocurrency', label:'To currency', aliases:['tocurrency', 'receivedcurrency', 'monedadestino'] },
+  { key:'fromaccount', label:'From account', aliases:['fromaccount', 'cuentaorigen', 'cuentadeorigen'], extra:true },
+  { key:'note', label:'Note / person', aliases:['note', 'notes', 'person', 'counterparty', 'nota'], extra:true },
+  { key:'usd', label:'Historical USD value', aliases:['usd', 'usdamount', 'usdvalue'], extra:true },
+  { key:'splitwise', label:'Counterpart account / tag', aliases:['splitwise', 'tag', 'counterpart'], extra:true }
 ];
+const HISTORY_REQUIRED = ['period', 'incomeexpense', 'amount', 'currency', 'accounts'];
+const TEMPLATE_EXAMPLE = 'Example, delete this row';
+const hasHistoryHeaders = headers => { const index = historyColumnMap(headers); return HISTORY_REQUIRED.every(key => index[key] !== undefined); };
+const importCurrency = value => {
+  const text = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  return ['S/', 'S/.', 'SOL', 'SOLES'].includes(text) ? 'PEN' : ['$', 'US$', 'DOLAR', 'DOLARES', 'DOLLAR', 'DOLLARS'].includes(text) ? 'USD' : text;
+};
+
+// The columns Buddi understands, with one example of each type of row.
+function downloadHistoryTemplate() {
+  const day = localToday();
+  const lines = [
+    ['Date', 'Type', 'Amount', 'Currency', 'Account', 'Category', 'Description', 'To account', 'To amount', 'To currency'],
+    [day, 'Expense', '25.50', 'PEN', 'Cash', 'Eating Out', TEMPLATE_EXAMPLE, '', '', ''],
+    [day, 'Income', '1500.00', 'USD', 'Checking', 'Salary', TEMPLATE_EXAMPLE, '', '', ''],
+    [day, 'Transfer', '200.00', 'PEN', 'Savings', '', TEMPLATE_EXAMPLE, 'Cash', '', ''],
+    [day, 'Transfer', '370.00', 'PEN', 'Savings', '', TEMPLATE_EXAMPLE, 'Checking', '100.00', 'USD'],
+    [day, 'Balance increase', '800.00', 'PEN', 'Savings', '', TEMPLATE_EXAMPLE, '', '', '']
+  ].map(row => row.map(csvCell).join(','));
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type:'text/csv;charset=utf-8' })), link = document.createElement('a');
+  link.href = url; link.download = 'buddi-import-template.csv';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function historySheetInfo(workbook, XLSX, sheetName) {
   const grid = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header:1, raw:true, defval:'' });
@@ -1142,10 +1186,7 @@ function historySheetInfo(workbook, XLSX, sheetName) {
   for (let rowIndex = 0; rowIndex < Math.min(grid.length, 25); rowIndex++) {
     if (grid[rowIndex].some(value => String(value ?? '').trim())) rows.push(rowIndex);
   }
-  const detected = rows.find(rowIndex => {
-    const headers = grid[rowIndex].map(normalizeImportHeader);
-    return ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].every(name => headers.includes(name) || (name === 'period' && headers.includes('date')));
-  });
+  const detected = rows.find(rowIndex => hasHistoryHeaders(grid[rowIndex]));
   return { sheetName, grid, rows, headerRow:detected ?? rows[0] ?? 0 };
 }
 
@@ -1156,7 +1197,6 @@ function historyColumnMap(headers) {
     const found = normalized.findIndex(header => field.aliases.includes(header));
     if (found >= 0) index[field.key] = found;
   }
-  if (index.period === undefined) index.period = index.date;
   if (normalized.includes('accounts1')) index.accounts1 = normalized.indexOf('accounts1');
   return index;
 }
@@ -1164,10 +1204,7 @@ function historyColumnMap(headers) {
 function findHistorySheet(workbook, XLSX) {
   for (const sheetName of workbook.SheetNames) {
     const info = historySheetInfo(workbook, XLSX, sheetName);
-    if (info.rows.some(rowIndex => {
-      const headers = info.grid[rowIndex].map(normalizeImportHeader);
-      return ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].every(name => headers.includes(name) || (name === 'period' && headers.includes('date')));
-    })) return info;
+    if (info.rows.some(rowIndex => hasHistoryHeaders(info.grid[rowIndex]))) return info;
   }
   return workbook.SheetNames.length ? historySheetInfo(workbook, XLSX, workbook.SheetNames[0]) : null;
 }
@@ -1176,8 +1213,11 @@ function analyzeHistoryWorkbook(workbook, XLSX, located) {
   located ||= findHistorySheet(workbook, XLSX);
   if (!located) throw new Error('This file does not contain a worksheet to preview.');
   located.index = located.index || historyColumnMap(located.grid[located.headerRow] || []);
-  const missing = ['period', 'incomeexpense', 'amount', 'currency', 'accounts'].filter(key => located.index[key] === undefined);
-  if (missing.length) throw new Error('Map these required fields before previewing: ' + missing.map(key => historyFields.find(field => field.key === key)?.label || key).join(', ') + '.');
+  const missing = HISTORY_REQUIRED.filter(key => located.index[key] === undefined);
+  if (missing.length) throw new Error('Choose which column of your file has: ' + missing.map(key => historyFields.find(field => field.key === key).label).join(', ') + '. Then press Update preview.');
+  const dates = importDateOrder(located.grid.slice(located.headerRow + 1).map(cells => cells?.[located.index.period]));
+  const dateOrder = located.dateOrder || dates.order;
+  if (dates.needed && !dateOrder) throw new Error('Choose how the dates are written: ' + dates.example + ' can be read in two ways. Then press Update preview.');
   const get = (cells, key) => located.index[key] === undefined ? '' : cells[located.index[key]];
   const sourceRows = [];
   for (let i = located.headerRow + 1; i < located.grid.length; i++) {
@@ -1186,18 +1226,21 @@ function analyzeHistoryWorkbook(workbook, XLSX, located) {
     const flow = get(cells, 'incomeexpense');
     const category = get(cells, 'category');
     const amountValue = parseImportNumber(get(cells, 'amount'));
-    const date = parseImportDate(get(cells, 'period'), XLSX);
-    const currency = String(get(cells, 'currency') ?? '').trim().toUpperCase();
-    const account = String(get(cells, 'accounts') ?? '').trim();
+    const date = parseImportDate(get(cells, 'period'), XLSX, dateOrder);
+    const currency = importCurrency(get(cells, 'currency'));
     const kind = importType(flow, category);
+    const text = key => String(get(cells, key) ?? '').trim();
+    const account = text('accounts') || (kind === 'transfer' ? text('fromaccount') : '');
+    const toAmount = parseImportNumber(get(cells, 'toamount'));
     const usdAmount = parseImportNumber(get(cells, 'usd'));
     sourceRows.push({
+      negative:amountValue < 0, toAccount:text('toaccount'), toAmount:toAmount ? Math.abs(toAmount) : null, toCurrency:importCurrency(get(cells, 'tocurrency')),
       sourceRow:i + 1, date, kind, amount:amountValue === null ? 0 : Math.abs(amountValue), currency,
       account, category:String(category ?? '').trim(), description:String(get(cells, 'description') ?? '').trim(),
       note:String(get(cells, 'note') ?? '').trim(),
       usdAmount:usdAmount !== null && usdAmount > 0 ? usdAmount : null,
       counterpartCandidates:[String(get(cells, 'category') ?? '').trim(), String(get(cells, 'splitwise') ?? '').trim()].filter(Boolean),
-      issue:!date ? 'date' : amountValue === null || amountValue === 0 ? 'amount' : !['USD', 'PEN'].includes(currency) ? 'currency' : !account ? 'account' : kind === 'unknown' ? 'type' : ''
+      issue:text('description') === TEMPLATE_EXAMPLE ? 'example row from the template' : !date ? 'date not understood' : amountValue === null || amountValue === 0 ? 'amount missing or zero' : !['USD', 'PEN'].includes(currency) ? 'currency is not PEN or USD' : !account ? 'account missing' : kind === 'unknown' ? 'type not imported' : ''
     });
   }
   const sourceAccounts = [...new Map(sourceRows.filter(row => row.account).map(row => [row.account.toLowerCase() + ':' + row.currency, { name:row.account, currency:row.currency }])).values()];
@@ -1206,12 +1249,33 @@ function analyzeHistoryWorkbook(workbook, XLSX, located) {
     row.counterpart = row.counterpartCandidates.find(name => name.toLowerCase() !== row.account.toLowerCase() && sourceAccountNames.has(name.toLowerCase())) || '';
   }
 
+  // Some files write every expense as a negative number. When only some are, those may be refunds.
+  const mixedSigns = new Set(['personal_expense', 'income'].filter(kind => { const rows = sourceRows.filter(row => row.kind === kind && !row.issue); return rows.some(row => row.negative) && rows.some(row => !row.negative); }));
+  const knownAccounts = [...state.accounts, ...sourceAccounts].map(account => ({ name:account.name.toLowerCase(), currency:account.currency }));
+  const knownCategory = (kind, name) => categoryNames(kind).find(known => known.toLowerCase() === name.toLowerCase()) || name;
+
   const records = [];
   const needsReview = [];
   let transferPairCount = 0;
   const pendingIn = new Set(sourceRows.filter(row => row.kind === 'transfer_in' && !row.issue));
   for (const row of sourceRows) {
     if (row.kind === 'transfer_in') { if (row.issue) needsReview.push(row); continue; }
+    if (row.kind === 'transfer') {
+      // One row for the whole movement. An account keeps one currency, so a different amount means the other currency.
+      const other = row.currency === 'PEN' ? 'USD' : 'PEN', named = knownAccounts.filter(account => account.name === row.toAccount.toLowerCase());
+      const toCurrency = row.toCurrency || (row.toAmount && row.toAmount !== row.amount || named.length && named.every(account => account.currency === other) ? other : row.currency);
+      const issue = row.issue || (!row.toAccount ? 'transfer without a To account' : !['USD', 'PEN'].includes(toCurrency) ? 'To currency is not PEN or USD'
+        : toCurrency === row.currency && row.account.toLowerCase() === row.toAccount.toLowerCase() ? 'both accounts are the same'
+        : toCurrency !== row.currency && !row.toAmount ? 'write the amount received in To amount'
+        : toCurrency === row.currency && row.toAmount && row.toAmount !== row.amount ? 'same currency, but a different amount received'
+        : isSharedBalanceAccount(row.account) || isSharedBalanceAccount(row.toAccount) ? 'Shared-balance transfer needs a person' : '');
+      if (issue) { needsReview.push({ ...row, issue }); continue; }
+      records.push({
+        sourceRow:row.sourceRow, date:row.date, kind:'transfer', description:row.description || row.note, amount:row.amount, currency:row.currency,
+        account:row.account, destination:row.toAccount, toAmount:toCurrency === row.currency ? row.amount : row.toAmount, toCurrency, category:'', usdAmount:row.usdAmount, counterparty:''
+      });
+      continue;
+    }
     if (row.kind === 'transfer_out') {
       if (row.issue) { needsReview.push(row); continue; }
       const candidates = [...pendingIn].filter(inRow => !inRow.issue && row.date === inRow.date && row.amount === inRow.amount && row.currency === inRow.currency && row.account.toLowerCase() !== inRow.account.toLowerCase() && (!row.counterpart || row.counterpart.toLowerCase() === inRow.account.toLowerCase()) && (!inRow.counterpart || inRow.counterpart.toLowerCase() === row.account.toLowerCase()) && (row.counterpart || inRow.counterpart) && (!row.note || !inRow.note || row.note.toLowerCase() === inRow.note.toLowerCase()));
@@ -1266,7 +1330,8 @@ function analyzeHistoryWorkbook(workbook, XLSX, located) {
     records.push({
       sourceRow:row.sourceRow, date:row.date, kind:adjustment ? 'balance_adjustment' : row.kind,
       description:row.description || row.note, amount:row.amount, currency:row.currency, account:row.account,
-      destination:'', category:adjustment ? 'Balance adjustment' : row.category,
+      destination:'', category:adjustment ? 'Balance adjustment' : row.category && knownCategory(row.kind === 'income' ? 'income' : 'expense', row.category),
+      caution:mixedSigns.has(row.kind) && row.negative ? 'Negative amount, maybe a refund. Approve it only if it is ' + (row.kind === 'income' ? 'income' : 'an expense') : '',
       adjustmentDirection:row.kind === 'balance_adjustment_increase' ? 'increase' : row.kind === 'balance_adjustment_decrease' ? 'decrease' : '',
       usdAmount:row.usdAmount
     });
@@ -1286,8 +1351,9 @@ function analyzeHistoryWorkbook(workbook, XLSX, located) {
     const supported = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared_receivable', 'shared_repayment', 'shared_balance_adjustment', 'expense_refund', 'shared_expense_assumed'].includes(record.kind);
     if (record.assumption) flags.push(record.kind === 'shared_expense_assumed' ? 'Paid by ' + (record.counterparty || 'another person') + ' for you: counts fully as your expense and as money you owe them. Edit it later if it was split.' : record.kind === 'shared_balance_adjustment' ? 'Origin unknown; direction is preserved without assigning a person' : 'Assumption needs confirmation');
     if (duplicateRows.has(record.sourceRow)) flags.push('Possible duplicate');
+    if (record.caution) flags.push(record.caution);
     if (!supported) flags.push('Not supported in this import pass');
-    const needsDecision = duplicateRows.has(record.sourceRow) || (record.assumption && !['shared_expense_assumed', 'shared_balance_adjustment'].includes(record.kind));
+    const needsDecision = record.caution || duplicateRows.has(record.sourceRow) || (record.assumption && !['shared_expense_assumed', 'shared_balance_adjustment'].includes(record.kind));
     return { record, sourceRows:record.sourceRows || [record.sourceRow], status:!supported ? 'excluded' : needsDecision ? 'pending' : 'approved', canApprove:supported, flags };
   });
   for (const row of needsReview) reviewItems.push({ record:row, sourceRows:[row.sourceRow], status:'excluded', canApprove:false, flags:[row.issue || 'Could not map row'] });
@@ -1326,6 +1392,7 @@ const historyMatchAmount = value => Number(value || 0).toFixed(2);
 const historyPlaceKey = entry => [entry.type, entry.date, entry.currency, historyMatchText(entry.accounts.account), historyMatchText(entry.accounts.source), historyMatchText(entry.accounts.destination), entry.direction || ''].join('|');
 const historyCompareFields = [
   { key:'amount', label:'amount', value:entry => historyMatchAmount(entry.amount), show:entry => historyMatchAmount(entry.amount) },
+  { key:'received', label:'amount received', value:entry => historyMatchAmount(entry.toAmount), show:entry => historyMatchAmount(entry.toAmount), skip:sheet => !sheet.toCurrency || sheet.toCurrency === sheet.currency },
   { key:'description', label:'description', value:entry => historyMatchText(entry.description), show:entry => entry.description || '(none)' },
   { key:'category', label:'category', value:entry => historyMatchText(entry.category), show:entry => entry.category || '(none)', skip:(sheet, saved) => sheet.category === undefined },
   { key:'counterparty', label:'person', value:entry => historyMatchText(entry.counterparty), show:entry => entry.counterparty || '(none)', skip:(sheet, saved) => !sheet.counterparty && !saved.counterparty }
@@ -1335,21 +1402,25 @@ function historyDifferences(sheet, saved) {
     .map(field => ({ key:field.key, label:field.label, from:field.show(saved), to:field.show(sheet) }));
 }
 
-// Reads every transaction saved by an earlier import (any file) so the preview can tell new rows from
-// rows already in Buddi. Nothing about the new file is sent to the database here.
-async function loadImportedLedger() {
+// Reads the saved transactions so the preview can tell new rows from rows already in Buddi: those of an
+// earlier import (any file) and those written by hand. Only the fingerprint of the new file is sent.
+async function loadImportedLedger(sourceHash) {
   const results = await Promise.all([
-    selectAll(() => db.from('transactions').select('*').eq('capture_source', 'import').order('id')),
+    selectAll(() => db.from('transactions').select('*').or('capture_source.eq.import,status.eq.posted').order('id')),
     db.from('accounts').select('*'),
     db.from('group_members').select('*'),
-    selectAll(() => db.from('transaction_splits').select('*').order('id'))
+    selectAll(() => db.from('transaction_splits').select('*').order('id')),
+    db.from('import_batches').select('id, source_sheet').or('source_sha256.eq.' + sourceHash + ',column_mapping->>file.eq.' + sourceHash)
   ]);
   for (const result of results) if (result.error) throw result.error;
-  const [transactions, accounts, members, splits] = results.map(result => result.data || []);
+  const [transactions, accounts, members, splits, batches] = results.map(result => result.data || []);
   const accountName = id => accounts.find(account => account.id === id)?.name || '';
   const memberName = id => members.find(member => member.id === id)?.display_name || '';
   return transactions.map(tx => ({
-    id:tx.id, importBatchId:tx.import_batch_id, groupId:tx.group_id, status:tx.status, payerMemberId:tx.payer_member_id, accountId:tx.account_id,
+    id:tx.id, manual:tx.capture_source !== 'import', toAmount:Number(tx.destination_amount || 0),
+    // The row of this same file it came from, even if it was edited in Buddi afterwards.
+    fileRow:batches.some(batch => batch.id === tx.import_batch_id) ? (batches.find(batch => batch.id === tx.import_batch_id).source_sheet || '') + '|' + tx.import_source_row_number : '',
+    importBatchId:tx.import_batch_id, groupId:tx.group_id, status:tx.status, payerMemberId:tx.payer_member_id, accountId:tx.account_id,
     type:tx.type, date:String(tx.occurred_at || '').slice(0, 10), currency:tx.currency, amount:Number(tx.amount),
     description:tx.description || '', category:tx.category ?? null, direction:tx.adjustment_direction || '',
     accounts:tx.type === 'transfer' ? { source:accountName(tx.source_account_id), destination:accountName(tx.destination_account_id) } : { account:accountName(tx.account_id) },
@@ -1361,7 +1432,8 @@ async function loadImportedLedger() {
 // Marks preview records that are already in the ledger. Exact matches are skipped; records in the same
 // place (type, date, currency, accounts) that share their amount or description but differ elsewhere are
 // treated as edited in the source file and wait for the owner to choose what to do with them.
-function matchHistoryWithLedger(preview, ledger) {
+function matchHistoryWithLedger(preview, saved) {
+  const ledger = saved.filter(entry => !entry.manual), byHand = saved.filter(entry => entry.manual);
   const pool = new Map();
   for (const saved of ledger) {
     const key = historyPlaceKey(saved);
@@ -1372,10 +1444,13 @@ function matchHistoryWithLedger(preview, ledger) {
   const candidates = preview.reviewItems.filter(item => item.canApprove !== false && item.status !== 'excluded').map(item => {
     const row = item.record;
     const shape = historyLedgerShape(row);
-    return { item, sheet:{ ...shape, date:row.date, currency:row.currency, amount:Number(row.amount) } };
+    return { item, sheet:{ ...shape, date:row.date, currency:row.currency, amount:Number(row.amount), toAmount:row.toAmount, toCurrency:row.toCurrency } };
   });
+  const fileRows = new Map(ledger.filter(entry => entry.fileRow).map(entry => [entry.fileRow, entry]));
+  const sameRow = entry => fileRows.get(preview.sheetName + '|' + entry.item.sourceRows[0]);
+  for (const entry of candidates) { const from = sameRow(entry); if (from) used.add(from.id); }
   for (const entry of candidates) {
-    const saved = (pool.get(historyPlaceKey(entry.sheet)) || []).find(option => !used.has(option.id) && !historyDifferences(entry.sheet, option).length);
+    const saved = sameRow(entry) || (pool.get(historyPlaceKey(entry.sheet)) || []).find(option => !used.has(option.id) && !historyDifferences(entry.sheet, option).length);
     if (!saved) continue;
     used.add(saved.id);
     entry.item.match = { state:'existing', transactionId:saved.id, differences:[] };
@@ -1397,6 +1472,16 @@ function matchHistoryWithLedger(preview, ledger) {
     entry.item.status = 'pending';
     entry.item.flags = ['Changed since the last import: ' + differences.map(item => item.label + ' ' + item.from + ' → ' + item.to).join(', ') + (splitChanged ? '. Its split was edited in Buddi, so update it there if needed' : '')];
   }
+  // Written by hand before: same day, amount and account. It waits for the owner, because two equal purchases can happen.
+  const nameKey = entry => [entry.date, entry.currency, historyMatchAmount(entry.amount), entry.type === 'shared_expense' ? 'personal_expense' : entry.type, historyMatchText(entry.accounts.account), historyMatchText(entry.accounts.source), historyMatchText(entry.accounts.destination)].join('|');
+  const handPool = new Map();
+  for (const entry of byHand) handPool.set(nameKey(entry), [...(handPool.get(nameKey(entry)) || []), entry]);
+  for (const entry of candidates) {
+    const twin = entry.item.match ? null : handPool.get(nameKey(entry.sheet))?.shift();
+    if (!twin) continue;
+    entry.item.byHand = true; entry.item.status = 'pending';
+    entry.item.flags = [...entry.item.flags, 'You already recorded “' + (twin.description || 'one like it') + '” with this day, amount and account'];
+  }
   const dates = candidates.map(entry => entry.sheet.date).filter(Boolean).sort();
   preview.ledgerChecked = true;
   preview.existingCount = preview.reviewItems.filter(item => item.match?.state === 'existing').length;
@@ -1408,7 +1493,7 @@ function matchHistoryWithLedger(preview, ledger) {
 
 async function checkHistoryAgainstLedger(preview) {
   try {
-    return matchHistoryWithLedger(preview, await loadImportedLedger());
+    return matchHistoryWithLedger(preview, await loadImportedLedger(historyPreviewContext.sourceHash));
   } catch (error) {
     preview.ledgerChecked = false;
     preview.ledgerError = error.message || 'Could not read your earlier imports.';
@@ -1431,17 +1516,32 @@ function renderHistoryMappingControls(sheetName, headerRow) {
   const autoMap = historyColumnMap(headers);
   const sheetOptions = historyPreviewContext.workbook.SheetNames.map(name => '<option value="' + esc(name) + '"' + (name === info.sheetName ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
   const rowOptions = info.rows.map(row => '<option value="' + row + '"' + (row === info.headerRow ? ' selected' : '') + '>Row ' + (row + 1) + '</option>').join('');
-  const columnOptions = '<option value="">— Not mapped —</option>' + Array.from({ length:width }, (_, column) => {
-    const title = String(headers[column] ?? '').trim() || 'Column ' + (column + 1);
-    return '<option value="' + column + '">' + esc(title) + (title === 'Column ' + (column + 1) ? '' : ' · column ' + (column + 1)) + '</option>';
-  }).join('');
-  const controls = historyFields.map(field => '<label>' + esc(field.label) + '<select data-history-field="' + field.key + '" data-required="' + (['period', 'incomeexpense', 'amount', 'currency', 'accounts'].includes(field.key) ? 'true' : 'false') + '">' + columnOptions + '</select></label>').join('');
+  const columnOptions = '<option value="">Not in my file</option>' + Array.from({ length:width }, (_, column) => '<option value="' + column + '">' + esc(String(headers[column] ?? '').trim() || 'Column ' + (column + 1)) + '</option>').join('');
+  const control = field => '<label><span>' + esc(field.label) + (HISTORY_REQUIRED.includes(field.key) ? ' <b aria-hidden="true">*</b>' : '') + '</span><select data-history-field="' + field.key + '"' + (HISTORY_REQUIRED.includes(field.key) ? ' aria-required="true"' : '') + '>' + columnOptions + '</select><small data-history-sample="' + field.key + '"></small></label>';
   const container = document.getElementById('history-mapping');
-  container.innerHTML = '<div class="history-mapping-top"><label>Worksheet<select id="history-sheet-select">' + sheetOptions + '</select></label><label>Header row<select id="history-header-row">' + rowOptions + '</select></label></div><div class="history-mapping-grid">' + controls + '</div><div class="history-mapping-actions"><small>Choose the source columns. Required fields are Date, Type, Amount, Currency, and Account.</small><button type="button" class="secondary-button" id="apply-history-mapping">Update preview</button></div>';
+  container.innerHTML = '<div class="history-mapping-top">' + (historyPreviewContext.workbook.SheetNames.length > 1 ? '<label>Worksheet<select id="history-sheet-select">' + sheetOptions + '</select></label>' : '<input type="hidden" id="history-sheet-select" value="' + esc(info.sheetName) + '" />') + '<label>Row with the column names<select id="history-header-row">' + rowOptions + '</select></label><label class="hidden" id="history-date-field">How dates are written<select id="history-date-order"><option value="">Choose</option><option value="dmy">Day first (31/12)</option><option value="mdy">Month first (12/31)</option></select></label></div>'
+    + '<p class="history-mapping-title">Which column of your file is each one? <b>*</b> is always needed.</p><div class="history-mapping-grid">' + historyFields.filter(field => !field.extra).map(control).join('') + '</div>'
+    + '<details class="history-mapping-more"' + (historyFields.some(field => field.extra && autoMap[field.key] !== undefined) ? ' open' : '') + '><summary>More columns</summary><div class="history-mapping-grid">' + historyFields.filter(field => field.extra).map(control).join('') + '</div></details>'
+    + '<div class="history-mapping-actions"><button type="button" class="secondary-button" id="apply-history-mapping">Update preview</button></div>';
   for (const field of historyFields) {
     const select = container.querySelector('[data-history-field="' + field.key + '"]');
     if (autoMap[field.key] !== undefined) select.value = String(autoMap[field.key]);
   }
+  refreshHistorySamples();
+}
+
+// Under each choice, the first value of that column, and the question about dates only when they can be read in two ways.
+function refreshHistorySamples() {
+  const container = document.getElementById('history-mapping');
+  const info = selectedHistorySheetInfo(document.getElementById('history-sheet-select').value, document.getElementById('history-header-row').value), below = info.grid.slice(info.headerRow + 1);
+  container.querySelectorAll('[data-history-field]').forEach(select => {
+    const value = select.value === '' ? '' : below.map(cells => cells[Number(select.value)]).find(cell => String(cell ?? '').trim()) ?? '';
+    container.querySelector('[data-history-sample="' + select.dataset.historyField + '"]').textContent = value === '' ? '' : 'e.g. ' + (value instanceof Date ? parseImportDate(value) : String(value).slice(0, 40));
+  });
+  const period = container.querySelector('[data-history-field="period"]').value;
+  const dates = importDateOrder(period === '' ? [] : below.map(cells => cells[Number(period)]));
+  document.getElementById('history-date-field').classList.toggle('hidden', !dates.needed);
+  if (dates.needed && dates.order) document.getElementById('history-date-order').value = dates.order;
 }
 
 async function applyHistoryMapping() {
@@ -1453,13 +1553,14 @@ async function applyHistoryMapping() {
   container.querySelectorAll('[data-history-field]').forEach(select => {
     if (select.value !== '') info.index[select.dataset.historyField] = Number(select.value);
   });
+  info.dateOrder = document.getElementById('history-date-order').value;
   const error = document.getElementById('history-mapping-error');
   if (error) error.remove();
   document.getElementById('history-summary').innerHTML = '';
   document.getElementById('history-warnings').innerHTML = '';
   document.getElementById('history-preview-rows').innerHTML = '';
   try {
-    historyPreviewContext.mapping = { sheetName:info.sheetName, headerRow:info.headerRow, index:{ ...info.index } };
+    historyPreviewContext.mapping = { sheetName:info.sheetName, headerRow:info.headerRow, index:{ ...info.index }, dateOrder:info.dateOrder };
     const context = historyPreviewContext;
     const preview = await checkHistoryAgainstLedger(analyzeHistoryWorkbook(context.workbook, context.XLSX, info));
     if (historyPreviewContext !== context) return;
@@ -1482,9 +1583,10 @@ function historyAccountsToCreate(preview) {
     const names = row.kind === 'transfer' ? [row.account, row.destination]
       : ['shared_repayment', 'expense_refund'].includes(row.kind) ? [row.destination]
       : ['shared_receivable', 'personal_expense', 'income', 'balance_adjustment'].includes(row.kind) ? [row.account] : [];
-    for (const name of names.filter(Boolean)) {
-      const key = name.toLowerCase() + ':' + row.currency;
-      if (!isSharedBalanceAccount(name)) candidates.set(key, { name, currency:row.currency });
+    for (const [index, name] of names.entries()) {
+      if (!name) continue;
+      const currency = index && row.toCurrency || row.currency, key = name.toLowerCase() + ':' + currency;
+      if (!isSharedBalanceAccount(name)) candidates.set(key, { name, currency });
     }
   }
   return [...candidates.values()].filter(source => !state.accounts.some(account => account.name.toLowerCase() === source.name.toLowerCase() && account.currency === source.currency));
@@ -1509,14 +1611,16 @@ function renderHistoryPreview(preview, fileName) {
   ].map(([value, label]) => '<div class="history-summary-item"><strong>' + esc(value) + '</strong><small>' + esc(label) + '</small></div>').join('');
   const warnings = [];
   if (preview.ledgerChecked === false) warnings.push('Could not check which rows are already in Buddi (' + esc(preview.ledgerError) + '). Importing is paused so nothing is duplicated; close the preview and try again.');
-  warnings.push(esc(preview.sourceRowCount) + ' source rows read: ' + esc(preview.records.length) + ' mapped records, including ' + esc(preview.transferPairCount) + ' paired transfers.');
+  warnings.push(esc(preview.sourceRowCount) + ' source rows read: ' + esc(preview.records.length) + ' records' + (preview.transferPairCount ? ', including ' + esc(preview.transferPairCount) + ' transfers written in two rows' : '') + '.');
   if (preview.existingCount) warnings.push(preview.existingCount + ' records match transactions saved by an earlier import and will be skipped. Choose "Import as new" on a row only if it really happened twice.');
   if (changedPending) warnings.push(changedPending + ' records look edited in the file since they were imported. For each one choose: update the saved transaction, keep it as it is, or import the row as a new transaction.');
   if (preview.missingFromFileCount) warnings.push(preview.missingFromFileCount + ' transactions imported earlier in this file\'s date range are not in this file. Buddi does not delete them; review them in Transactions if they were removed on purpose.');
   if (preview.duplicateHeaderIgnored) warnings.push('The duplicate Accounts.1 column is ignored.');
   const newAccounts = historyAccountsToCreate(preview);
   if (newAccounts.length) warnings.push('New accounts that the importer will create: ' + newAccounts.map(item => esc(item.name + ' (' + item.currency + ')')).join(', ') + '.');
-  if (preview.reviewCount > changedPending) warnings.push((preview.reviewCount - changedPending) + ' compatible records need a decision below. Other mappable rows are approved; invalid or unmatched source rows, if any, are listed separately.');
+  const handCount = preview.reviewItems.filter(item => item.byHand && item.status === 'pending').length;
+  if (handCount) warnings.push(handCount + (handCount === 1 ? ' row looks' : ' rows look') + ' like something you already recorded in Buddi. Decide below, or <button type="button" class="history-row-action" data-history-hand="excluded">Skip ' + (handCount === 1 ? 'it' : 'all ' + handCount) + '</button><button type="button" class="history-row-action" data-history-hand="approved">Import ' + (handCount === 1 ? 'it' : 'all ' + handCount) + ' anyway</button>');
+  if (preview.reviewCount > changedPending + handCount) warnings.push((preview.reviewCount - changedPending - handCount) + ' compatible records need a decision below. Other mappable rows are approved; invalid or unmatched source rows, if any, are listed separately.');
   if (preview.needsReview.length) warnings.push(preview.needsReview.length + ' source rows could not be mapped because of invalid values or transfer legs that could not be paired.');
   const excludedRecords = preview.reviewItems.filter(item => item.status === 'excluded').length;
   if (excludedRecords) warnings.push(excludedRecords + ' records are excluded from this import pass. Their source rows remain visible below and are not written to the ledger.');
@@ -1525,12 +1629,12 @@ function renderHistoryPreview(preview, fileName) {
   if (preview.paidByOtherCount) warnings.push(preview.paidByOtherCount + ' expenses on a shared-balance account will be saved as paid by ' + esc(importProfile.defaultPayer) + ' for you: each counts fully in your spending and category, moves no account of yours, and adds to what you owe them. Edit one later if it was split.');
   if (preview.possibleDuplicates.length) warnings.push('Possible duplicate income/refund rows: ' + preview.possibleDuplicates.map(item => 'rows ' + item.first + ' and ' + item.second + ' (' + esc(item.description) + ')').join(', ') + '. They differ by only a few cents; confirm before import.');
   if (importProfile.sharedBalanceAccounts.length) warnings.push('Named transfers to/from ' + esc(importProfile.sharedBalanceAccounts.join(', ')) + ' are treated as shared balances owed to you or repayments.');
-  warnings.push('Opening balances still need review.');
+  if (newAccounts.length) warnings.push('New accounts start at zero. If one had money before the first row, add a row with the type Balance increase, or set its balance later in Accounts.');
   document.getElementById('history-warnings').innerHTML = warnings.map(message => '<p>' + message + '</p>').join('');
-  document.getElementById('history-preview-rows').innerHTML = preview.reviewItems.map((item, index) => {
-    const row = item.record;
+  document.getElementById('history-preview-rows').innerHTML = historyRowsShown(preview).map(index => {
+    const item = preview.reviewItems[index], row = item.record;
     const typeLabel = row.kind === 'balance_adjustment' ? 'Balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_balance_adjustment' ? 'Shared balance adjustment · ' + row.adjustmentDirection : row.kind === 'shared_receivable' ? 'Shared balance · owed to you' : row.kind === 'shared_repayment' ? 'Shared repayment received' : row.kind === 'expense_refund' ? 'Purchase refund' : row.kind === 'shared_expense_assumed' ? 'Shared expense · paid by someone else' : row.kind.replace(/_/g, ' ');
-    const accountLabel = row.kind === 'transfer' ? row.account + ' → ' + row.destination : row.kind === 'shared_receivable' ? row.account + ' → shared balance (' + row.counterparty + ' owes you)' : row.kind === 'shared_repayment' ? 'shared balance → ' + row.destination + ' (' + row.counterparty + ' paid you)' : row.kind === 'expense_refund' ? 'Shared balance → ' + row.destination + ' (purchase refund)' : row.kind === 'shared_expense_assumed' ? 'Shared-balance account · ' + row.counterparty + ' (review split)' : row.kind === 'shared_balance_adjustment' ? 'Shared balance' : row.account;
+    const accountLabel = row.kind === 'transfer' ? row.account + ' → ' + (row.destination || row.toAccount || '?') + (row.toCurrency && row.toCurrency !== row.currency ? ' (' + money(row.toAmount, row.toCurrency) + ')' : '') : row.kind === 'shared_receivable' ? row.account + ' → shared balance (' + row.counterparty + ' owes you)' : row.kind === 'shared_repayment' ? 'shared balance → ' + row.destination + ' (' + row.counterparty + ' paid you)' : row.kind === 'expense_refund' ? 'Shared balance → ' + row.destination + ' (purchase refund)' : row.kind === 'shared_expense_assumed' ? 'Shared-balance account · ' + row.counterparty + ' (review split)' : row.kind === 'shared_balance_adjustment' ? 'Shared balance' : row.account;
     const action = (status, label, extra = '') => '<button type="button" class="history-row-action' + extra + '" data-history-review="' + status + '" data-history-index="' + index + '"' + (item.status === status ? ' aria-pressed="true"' : '') + '>' + label + '</button>';
     let actions;
     if (item.match?.state === 'changed') actions = (item.match.canUpdate ? action('update', 'Update saved') : '') + action('existing', 'Keep saved') + action('approved', 'Import as new');
@@ -1543,13 +1647,37 @@ function renderHistoryPreview(preview, fileName) {
     const issueLabel = flags.length ? flags.join(' · ') : 'No detected issues';
     const statusLabel = { approved:item.match ? 'import as new' : 'new', existing:item.match?.state === 'changed' ? 'keep saved' : 'already imported', update:'update saved', pending:'needs decision', excluded:'excluded' }[item.status] || item.status;
     return '<tr class="history-review-' + item.status + '"><td>' + esc(item.sourceRows.join(', ')) + '</td><td>' + esc(row.date || '—') + '</td><td>' + esc(typeLabel) + '</td><td>' + esc(row.description || row.note || '(no description)') + '</td><td>' + esc(Number(row.amount).toFixed(2)) + '</td><td>' + esc(accountLabel || row.account || '—') + (row.currency ? ' · ' + esc(row.currency) : '') + '</td><td>' + esc(issueLabel) + '</td><td><span class="history-review-status">' + esc(statusLabel) + '</span>' + actions + '</td></tr>';
-  }).join('') || '<tr><td colspan="8">No source rows could be mapped.</td></tr>';
+  }).join('') + (preview.reviewItems.length > HISTORY_ROWS_SHOWN ? '<tr><td colspan="8">Showing ' + HISTORY_ROWS_SHOWN + ' of ' + preview.reviewItems.length + ' rows, first the ones that need you. All of them count for the import.</td></tr>' : '') || '<tr><td colspan="8">No source rows could be mapped.</td></tr>';
+}
+// A long history would freeze a phone: the rows that need attention go first, then the rest up to a limit.
+const HISTORY_ROWS_SHOWN = 400;
+function historyRowsShown(preview) {
+  const all = preview.reviewItems.map((item, index) => index);
+  if (all.length <= HISTORY_ROWS_SHOWN) return all;
+  const needs = index => { const item = preview.reviewItems[index]; return item.byHand || item.match?.state === 'changed' || item.flags.length > 0; };
+  return [...all.filter(needs), ...all.filter(index => !needs(index))].slice(0, HISTORY_ROWS_SHOWN);
+}
+
+// Excel often saves CSV files in an older encoding, which would break the accents.
+function historyText(buffer) {
+  try { return new TextDecoder('utf-8', { fatal:true }).decode(buffer); } catch { return new TextDecoder('windows-1252').decode(buffer); }
+}
+
+// First the columns the file needs; then, with a file chosen, its preview.
+function openHistoryImport(start = true) {
+  document.getElementById('history-start').classList.toggle('hidden', !start);
+  document.getElementById('history-review').classList.toggle('hidden', start);
+  document.getElementById('history-preview-title').textContent = start ? 'Import a history file' : 'History file preview';
+  if (start) document.getElementById('history-preview-filename').textContent = 'Excel or CSV. You review everything before it is saved.';
+  document.getElementById('history-preview-modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
 }
 
 async function previewHistoryFile(file) {
   await commitDelete(); // the comparison reads the saved records
-  document.getElementById('history-preview-modal').classList.remove('hidden');
-  document.body.style.overflow = 'hidden';
+  openHistoryImport(false);
+  document.getElementById('history-mapping').innerHTML = '';
+  document.getElementById('import-history').disabled = true;
   document.getElementById('history-preview-filename').textContent = file.name;
   document.getElementById('history-summary').innerHTML = '<p>Reading the selected file locally…</p>';
   document.getElementById('history-warnings').innerHTML = '';
@@ -1558,9 +1686,10 @@ async function previewHistoryFile(file) {
     if (file.size > 25 * 1024 * 1024) throw new Error('Choose a file smaller than 25 MB.');
     const XLSX = await loadSpreadsheetParser();
     const fileBuffer = await file.arrayBuffer();
-    const digest = await crypto.subtle.digest('SHA-256', fileBuffer);
-    const sourceHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-    const workbook = XLSX.read(fileBuffer, { cellDates:true });
+    const sourceHash = await sha256Hex(fileBuffer);
+    // Text files are read as written: letting the reader guess would turn 05/12 into a date of the wrong country.
+    const plain = /\.(csv|tsv|txt)$/i.test(file.name);
+    const workbook = plain ? XLSX.read(historyText(fileBuffer), { type:'string', raw:true }) : XLSX.read(fileBuffer, { cellDates:true });
     historyPreviewContext = { workbook, XLSX, fileName:file.name, sourceHash, sourceFormat:/\.(csv|tsv)$/i.test(file.name) ? 'csv' : 'xlsx', mappingDirty:false };
     const located = findHistorySheet(workbook, XLSX);
     historyPreviewContext.mapping = { sheetName:located.sheetName, headerRow:located.headerRow, index:historyColumnMap(located.grid[located.headerRow] || []) };
@@ -1570,7 +1699,7 @@ async function previewHistoryFile(file) {
     if (historyPreviewContext === context) renderHistoryPreview(preview, file.name);
   } catch (error) {
     document.getElementById('history-summary').innerHTML = '<div class="history-import-error">' + esc(error.message || 'Could not read this file.') + '</div>';
-    document.getElementById('history-warnings').innerHTML = '<p>Nothing was uploaded or saved. Check that this is the original export or an Excel/CSV copy of it.</p>';
+    document.getElementById('history-warnings').innerHTML = '<p>Nothing was saved. The template in Settings shows the columns Buddi needs.</p>';
   }
 }
 
@@ -1579,7 +1708,7 @@ function historyColumnMappingMetadata(context) {
   const headers = info ? info.index : {};
   const headerRow = context.workbook.Sheets[info.sheetName] ? context.workbook.Sheets[info.sheetName] : null;
   const row = headerRow ? context.XLSX.utils.sheet_to_json(headerRow, { header:1, raw:true, defval:'' })[info.headerRow] || [] : [];
-  return { header_row_number:info.headerRow + 1, ...Object.fromEntries(Object.entries(headers).filter(([, column]) => Number.isInteger(column)).map(([field, column]) => [field, String(row[column] ?? 'Column ' + (column + 1))])) };
+  return { header_row_number:info.headerRow + 1, ...(info.dateOrder ? { date_order:info.dateOrder } : {}), ...Object.fromEntries(Object.entries(headers).filter(([, column]) => Number.isInteger(column)).map(([field, column]) => [field, String(row[column] ?? 'Column ' + (column + 1))])) };
 }
 
 // An expense recorded on a shared-balance pseudo-account (such as Splitwise) was paid by another person for the owner:
@@ -1633,8 +1762,9 @@ async function applyHistoryUpdate(item) {
     if (difference.key === 'amount') {
       patch.amount = Number(row.amount);
       patch.usd_amount_snapshot = row.usdAmount;
-      if (match.type === 'transfer') patch.destination_amount = Number(row.amount);
+      if (match.type === 'transfer') patch.destination_amount = Number(row.toAmount ?? row.amount);
     }
+    if (difference.key === 'received') patch.destination_amount = Number(row.toAmount);
     if (difference.key === 'description') patch.description = historyLedgerShape(row).description;
     if (difference.key === 'category') patch.category = historyLedgerShape(row).category;
     if (difference.key === 'counterparty' && match.groupId) {
@@ -1662,6 +1792,8 @@ async function applyHistoryUpdate(item) {
   const updated = await db.from('transactions').update(patch).eq('id', match.transactionId);
   if (updated.error) throw updated.error;
 }
+
+async function sha256Hex(bytes) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join(''); }
 
 async function importHistoryPreview() {
   const context = historyPreviewContext;
@@ -1692,35 +1824,26 @@ async function importHistoryPreview() {
       approved_row_count:[...approved, ...updates].reduce((sum, item) => sum + item.sourceRows.length, 0),
       excluded_row_count:[...skipped, ...excluded].reduce((sum, item) => sum + item.sourceRows.length, 0)
     };
-    const insertedBatch = await db.from('import_batches').insert({
-      source_sha256:context.sourceHash,
-      source_format:context.sourceFormat,
-      source_sheet:preview.sheetName,
-      mapping_version:'v3',
-      column_mapping:columnMapping,
-      ...counts,
-      status:'in_progress'
-    }).select('*').single();
-    if (insertedBatch.error) {
-      if (insertedBatch.error.code !== '23505') throw insertedBatch.error;
-      const existing = await db.from('import_batches').select('*').eq('source_sha256', context.sourceHash).maybeSingle();
-      if (existing.error) throw existing.error;
-      if (!existing.data) throw insertedBatch.error;
-      batch = existing.data;
-      const existingMappingSignature = JSON.stringify(Object.entries(batch.column_mapping || {}).sort(([a], [b]) => a.localeCompare(b)));
-      if (batch.source_sheet !== preview.sheetName || existingMappingSignature !== mappingSignature) {
-        throw new Error('This file already has an unfinished import with different column settings. Reopen it with the original settings to resume safely.');
+    // One batch per try of the same file. A finished one, or one with other columns, is left as it is: its rows were recognised in the preview.
+    const fresh = { source_format:context.sourceFormat, source_sheet:preview.sheetName, mapping_version:'v3', ...counts, status:'in_progress' };
+    for (let attempt = 0; !batch; attempt++) {
+      if (attempt > 50) throw new Error('This file was imported too many times. Save a copy with another change and try again.');
+      const hash = attempt ? await sha256Hex(new TextEncoder().encode(context.sourceHash + ':' + attempt)) : context.sourceHash;
+      const found = await db.from('import_batches').select('*').eq('source_sha256', hash).maybeSingle();
+      if (found.error) throw found.error;
+      if (found.data) {
+        const { file, ...savedMapping } = found.data.column_mapping || {};
+        const savedSignature = JSON.stringify(Object.entries(savedMapping).sort(([a], [b]) => a.localeCompare(b)));
+        if (found.data.status === 'completed' || found.data.source_sheet !== preview.sheetName || savedSignature !== mappingSignature) continue;
+        const resumed = await db.from('import_batches').update({ ...fresh, finished_at:null, failed_row_count:0 }).eq('id', found.data.id).select('*').single();
+        if (resumed.error) throw resumed.error;
+        batch = resumed.data;
+      } else {
+        const inserted = await db.from('import_batches').insert({ ...fresh, source_sha256:hash, column_mapping:attempt ? { ...columnMapping, file:context.sourceHash } : columnMapping }).select('*').single();
+        if (inserted.error && inserted.error.code !== '23505') throw inserted.error;
+        batch = inserted.data;
       }
-      if (batch.status === 'completed' && batch.mapping_version === 'v3') {
-        context.imported = true;
-        showToast('This file was already imported with the current accounting rules. No duplicate transactions were added.');
-        renderHistoryPreview(preview, context.fileName);
-        return;
-      }
-      const resumed = await db.from('import_batches').update({ ...counts, mapping_version:'v3', column_mapping:columnMapping, status:'in_progress', finished_at:null, failed_row_count:0 }).eq('id', batch.id).select('*').single();
-      if (resumed.error) throw resumed.error;
-      batch = resumed.data;
-    } else batch = insertedBatch.data;
+    }
 
     const listedAccounts = await db.from('accounts').select('*');
     if (listedAccounts.error) throw listedAccounts.error;
@@ -1731,14 +1854,29 @@ async function importHistoryPreview() {
       if (!importedSharedGroup) importedSharedGroup = await ensureDirectGroup();
       return upsertMember(importedSharedGroup.id, name);
     };
+    // Rows that do not involve other people go in groups: a long history one by one would take many minutes.
+    const waiting = [];
+    let done = 0;
+    const progress = count => { done += count; if (approved.length > 100) button.textContent = 'Importing ' + done.toLocaleString('en-US') + ' of ' + approved.length.toLocaleString('en-US') + '…'; };
+    const flush = async () => {
+      while (waiting.length) {
+        const shape = Object.keys(waiting[0].transaction).join(), group = waiting.filter(entry => Object.keys(entry.transaction).join() === shape).slice(0, 200);
+        const saved = await db.from('transactions').insert(group.map(entry => entry.transaction)).select('id, import_source_row_number');
+        if (saved.error) throw saved.error;
+        for (const entry of group) { transactionIds.set(entry.item, saved.data.find(row => row.import_source_row_number === entry.transaction.import_source_row_number).id); waiting.splice(waiting.indexOf(entry), 1); }
+        progress(group.length);
+      }
+    };
+    const already = await selectAll(() => db.from('transactions').select('id, import_source_row_number').eq('import_batch_id', batch.id).order('id'));
+    if (already.error) throw already.error;
+    const savedRows = new Map((already.data || []).map(row => [row.import_source_row_number, row.id]));
     for (const item of approved) {
       const row = item.record;
       const sourceRow = item.sourceRows[0];
-      const existing = await db.from('transactions').select('id').eq('import_batch_id', batch.id).eq('import_source_row_number', sourceRow).maybeSingle();
-      if (existing.error) throw existing.error;
-      if (existing.data) {
-        if (row.kind === 'shared_expense_assumed') await postPaidByOtherForOwner(existing.data.id);
-        transactionIds.set(item, existing.data.id);
+      if (savedRows.has(sourceRow)) {
+        if (row.kind === 'shared_expense_assumed') await postPaidByOtherForOwner(savedRows.get(sourceRow));
+        transactionIds.set(item, savedRows.get(sourceRow));
+        progress(1);
         continue;
       }
 
@@ -1757,8 +1895,8 @@ async function importHistoryPreview() {
       };
       if (row.kind === 'transfer') {
         const source = await ensureImportedAccount(row.account, row.currency, accounts);
-        const destination = await ensureImportedAccount(row.destination, row.currency, accounts);
-        transaction = { ...transaction, type:'transfer', source_account_id:source.id, destination_account_id:destination.id, destination_amount:Number(row.amount), destination_currency:row.currency };
+        const destination = await ensureImportedAccount(row.destination, row.toCurrency || row.currency, accounts);
+        transaction = { ...transaction, type:'transfer', source_account_id:source.id, destination_account_id:destination.id, destination_amount:Number(row.toAmount ?? row.amount), destination_currency:row.toCurrency || row.currency };
       } else if (row.kind === 'shared_receivable') {
         const account = await ensureImportedAccount(row.account, row.currency, accounts);
         const member = await sharedMember(row.counterparty);
@@ -1781,6 +1919,7 @@ async function importHistoryPreview() {
         if (shape.category !== undefined) transaction.category = shape.category;
         if (row.kind === 'balance_adjustment') transaction.adjustment_direction = row.adjustmentDirection;
       }
+      if (row.kind !== 'shared_expense_assumed') { waiting.push({ item, transaction }); if (waiting.length >= 600) await flush(); continue; }
       const saved = await db.from('transactions').insert(transaction).select('id').single();
       if (saved.error) {
         if (saved.error.code === '23505') {
@@ -1792,7 +1931,9 @@ async function importHistoryPreview() {
       }
       if (row.kind === 'shared_expense_assumed') await postPaidByOtherForOwner(saved.data.id);
       transactionIds.set(item, saved.data.id);
+      progress(1);
     }
+    await flush();
 
     for (const item of updates) await applyHistoryUpdate(item);
 
@@ -1821,8 +1962,10 @@ async function importHistoryPreview() {
       outcome_code:item.canApprove === false ? 'unsupported_or_invalid' : 'owner_excluded',
       transaction_id:null
     }));
-    const savedRefs = await db.from('import_rows').upsert(sourceRefs, { onConflict:'import_batch_id,source_sheet,source_row_number' });
-    if (savedRefs.error) throw savedRefs.error;
+    for (let from = 0; from < sourceRefs.length; from += 500) {
+      const savedRefs = await db.from('import_rows').upsert(sourceRefs.slice(from, from + 500), { onConflict:'import_batch_id,source_sheet,source_row_number' });
+      if (savedRefs.error) throw savedRefs.error;
+    }
     const finished = await db.from('import_batches').update({
       ...counts,
       imported_row_count:counts.approved_row_count,
@@ -3468,7 +3611,16 @@ document.getElementById('history-mapping').addEventListener('change', event => {
     renderHistoryMappingControls(event.target.value, info.headerRow);
   } else if (event.target.id === 'history-header-row') {
     renderHistoryMappingControls(document.getElementById('history-sheet-select').value, event.target.value);
-  }
+  } else refreshHistorySamples();
+});
+document.getElementById('history-template').addEventListener('click', downloadHistoryTemplate);
+document.getElementById('history-choose').addEventListener('click', () => document.getElementById('history-file').click());
+document.getElementById('history-warnings').addEventListener('click', event => {
+  const status = event.target.closest('[data-history-hand]')?.dataset.historyHand, preview = historyPreviewContext?.preview;
+  if (!status || !preview) return;
+  for (const item of preview.reviewItems) if (item.byHand && item.status === 'pending') item.status = status;
+  preview.reviewCount = preview.reviewItems.filter(row => row.status === 'pending' && row.flags.length).length;
+  renderHistoryPreview(preview, historyPreviewContext.fileName);
 });
 document.getElementById('history-mapping').addEventListener('click', event => {
   if (event.target.id === 'apply-history-mapping') applyHistoryMapping();

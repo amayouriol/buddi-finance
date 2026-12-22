@@ -1,18 +1,19 @@
-const CACHE_NAME = 'buddi-shell-v99';
+const CACHE_NAME = 'buddi-shell-v100';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=20261222-table',
-  './icons.js?v=20261222-table',
-  './app.js?v=20261222-table',
-  './google-login.js?v=20261222-table',
-  './features.js?v=20261222-table',
-  './connections.js?v=20261222-table',
-  './bill.js?v=20261222-table',
-  './supabase-client.js?v=20261222-table',
+  './styles.css?v=20261222-import',
+  './icons.js?v=20261222-import',
+  './app.js?v=20261222-import',
+  './google-login.js?v=20261222-import',
+  './features.js?v=20261222-import',
+  './connections.js?v=20261222-import',
+  './bill.js?v=20261222-import',
+  './supabase-client.js?v=20261222-import',
   './assets/vendor/supabase-2.121.0.js',
   './manifest.webmanifest',
   './assets/buddi-icon.svg',
+  './assets/buddi-icon-32.png',
   './assets/buddi-icon-180.png'
 ];
 

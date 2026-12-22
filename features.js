@@ -1906,7 +1906,7 @@
     showToast(message);
   });
   document.getElementById('settings-export').addEventListener('click', () => exportTransactionsCsv(state.transactions));
-  document.getElementById('settings-import').addEventListener('click', () => document.getElementById('history-file').click());
+  document.getElementById('settings-import').addEventListener('click', () => openHistoryImport());
 
   /* ---------- Hooks into app.js ---------- */
   const baseRenderSummary = renderSummary;

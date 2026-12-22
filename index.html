@@ -6,7 +6,9 @@
     <meta name="theme-color" content="#F8F9FA" />
     <meta name="description" content="Buddi brings your budget and shared expenses together." />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="icon" href="assets/buddi-icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="assets/buddi-icon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="assets/buddi-icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="icon" href="assets/buddi-icon.svg" sizes="any" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="assets/buddi-icon-180.png" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Buddi" />
@@ -14,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261222-table" />
+    <link rel="stylesheet" href="styles.css?v=20261222-import" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -111,7 +113,7 @@
           <section class="panel settings-panel" aria-labelledby="settings-data-title"><div class="panel-heading"><div><h2 id="settings-data-title">Your data</h2><p id="settings-data-count"></p></div></div>
             <div class="settings-row"><div><b>Export everything</b><small>All your transactions in one CSV file for Excel or Google Sheets.</small></div><button type="button" class="secondary-button" id="settings-export">↓ Export CSV</button></div>
             <div class="settings-row"><div><b>Receipt photos</b><small id="settings-receipts-note"></small></div><button type="button" class="secondary-button settings-danger" id="settings-delete-receipts">Delete photos</button></div>
-            <div class="settings-row"><div><b>Import a history file</b><small>Excel or CSV. You review it before anything is saved.</small></div><button type="button" class="secondary-button" id="settings-import">↑ Choose file</button><input id="history-file" class="hidden" type="file" accept=".xlsx,.xls,.csv,.tsv" /></div>
+            <div class="settings-row"><div><b>Import a history file</b><small>Excel or CSV. Buddi shows you the columns it needs, and you review it before anything is saved.</small></div><button type="button" class="secondary-button" id="settings-import">↑ Import</button><input id="history-file" class="hidden" type="file" accept=".xlsx,.xls,.csv,.tsv" /></div>
           </section>
         </section>
 
@@ -307,25 +309,33 @@
     </div>
     <div class="modal-backdrop hidden" id="history-preview-modal" role="dialog" aria-modal="true" aria-labelledby="history-preview-title">
       <div class="modal-card history-preview-card"><div class="modal-head"><div><h2 id="history-preview-title">History file preview</h2><p id="history-preview-filename"></p></div><button class="close-button" id="close-history-preview" aria-label="Close">×</button></div>
-        <p class="history-preview-note">Nothing is saved until you press Import. Rows already in Buddi from an earlier import of this file, or of an older version of it, are recognised and skipped, so you can import an updated sheet as often as you like. Source category names are kept as-is, and missing accounts are created with their source name and currency.</p>
+        <div id="history-start" class="hidden">
+          <p class="history-start-text">Your file needs one row per movement and these columns. They can have other names: you match them in the next step.</p>
+          <table class="history-columns"><thead><tr><th scope="col">Column</th><th scope="col">When</th><th scope="col">What it has</th></tr></thead><tbody><tr><th scope="row">Date</th><td>Always</td><td>The day, like 2026-12-22</td></tr><tr><th scope="row">Type</th><td>Always</td><td>Expense, Income, Transfer, Balance increase or Balance decrease</td></tr><tr><th scope="row">Amount</th><td>Always</td><td>A number, like 25.50</td></tr><tr><th scope="row">Currency</th><td>Always</td><td>PEN or USD</td></tr><tr><th scope="row">Account</th><td>Always</td><td>The account or card. If it is new, Buddi creates it</td></tr><tr><th scope="row">Category</th><td>Expenses and income</td><td>Like Groceries. An expense without one goes to Other expense</td></tr><tr><th scope="row">Description</th><td>Optional</td><td>What it was</td></tr><tr><th scope="row">To account</th><td>Transfers</td><td>Where the money went</td></tr><tr><th scope="row">To amount</th><td>Transfers between currencies</td><td>How much arrived</td></tr><tr><th scope="row">To currency</th><td>Transfers between currencies</td><td>PEN or USD</td></tr></tbody></table>
+          <p class="history-start-text">Shared expenses are not imported, because each one needs its split.</p>
+          <div class="modal-actions"><button type="button" class="secondary-button" id="history-template">↓ Download template</button><button type="button" class="primary-button" id="history-choose">↑ Choose file</button></div>
+        </div>
+        <div id="history-review">
+        <p class="history-preview-note">Nothing is saved until you press Import. Rows that are already in Buddi are recognised, so you can import an updated file as often as you like.</p>
         <div id="history-mapping" class="history-mapping"></div>
         <div class="history-summary" id="history-summary"></div>
         <div class="history-warnings" id="history-warnings"></div>
         <div class="history-table-wrap"><table class="history-table"><thead><tr><th>Source row(s)</th><th>Date</th><th>Type</th><th>Description</th><th>Amount</th><th>Account / transfer</th><th>Review flags</th><th>Decision</th></tr></thead><tbody id="history-preview-rows"></tbody></table></div>
         <div class="modal-actions"><button type="button" class="cancel-button" id="dismiss-history-preview">Close preview</button><button type="button" class="primary-button" id="import-history" disabled>Import approved records</button></div>
+        </div>
       </div>
     </div>
     <div class="toast" id="toast" role="status"></div>
     <div class="undo-bar" id="undo-bar" role="status" aria-live="polite"><span id="undo-text"></span><button type="button" id="undo-delete">Undo</button></div>
     <script src="assets/vendor/supabase-2.121.0.js"></script>
-    <script src="supabase-client.js?v=20261222-table"></script>
+    <script src="supabase-client.js?v=20261222-import"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="icons.js?v=20261222-table"></script>
-    <script src="app.js?v=20261222-table"></script>
-    <script src="google-login.js?v=20261222-table"></script>
-    <script src="features.js?v=20261222-table"></script>
-    <script src="connections.js?v=20261222-table"></script>
-    <script src="bill.js?v=20261222-table"></script>
+    <script src="icons.js?v=20261222-import"></script>
+    <script src="app.js?v=20261222-import"></script>
+    <script src="google-login.js?v=20261222-import"></script>
+    <script src="features.js?v=20261222-import"></script>
+    <script src="connections.js?v=20261222-import"></script>
+    <script src="bill.js?v=20261222-import"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

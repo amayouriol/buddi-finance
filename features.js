@@ -134,6 +134,18 @@
       (share !== null ? '<div class="money-bar" aria-hidden="true"><span class="' + (share > 100 ? 'over' : '') + '" style="width:' + Math.min(100, share) + '%"></span></div>' : '') + '<small>' + note + '</small></section>';
   }
 
+  // Kept apart, the board shows one currency. Say what that leaves out, so nothing looks lost.
+  function hiddenNotice(root) {
+    if (board.together) return;
+    const period = board.unit === 'year' ? board.month.slice(0, 4) : board.month, hidden = new Map();
+    for (const tx of state.transactions) if (!inBoard(tx) && txDay(tx).startsWith(period)) hidden.set(tx.currency, (hidden.get(tx.currency) || 0) + 1);
+    if (!hidden.size) return;
+    const list = [...hidden].sort((a, b) => mainFirst(a[0], b[0])), count = list.reduce((sum, row) => sum + row[1], 0);
+    root.insertAdjacentHTML('afterbegin', '<div class="board-hidden" role="note"><span>You are seeing only ' + esc(board.currency) + '. ' + list.map(row => row[1] + ' in ' + esc(row[0])).join(', ') + (count === 1 ? ' is' : ' are') + ' not shown.</span><span>' +
+      list.map(row => '<button type="button" class="text-link" data-board-show="' + esc(row[0]) + '">Show ' + esc(row[0]) + '</button>').join('') +
+      (balanceRate()?.rate ? '<button type="button" class="text-link" data-board-together>Show all together</button>' : '') + '</span></div>');
+  }
+
   // The year: one box or one row per month. Picking a month opens it.
   function renderYearBoard(root) {
     const year = board.month.slice(0, 4), currency = board.currency, thisMonth = localIso().slice(0, 7);
@@ -175,7 +187,7 @@
     document.querySelectorAll('[data-board-unit]').forEach(button => { const active = button.dataset.boardUnit === board.unit; button.classList.toggle('active', active); button.setAttribute('aria-pressed', active); });
     document.querySelectorAll('[data-daily-mode]').forEach(button => { const active = button.dataset.dailyMode === board.mode; button.classList.toggle('active', active); button.setAttribute('aria-pressed', active); });
 
-    if (board.unit === 'year') { renderYearBoard(root); return; }
+    if (board.unit === 'year') { renderYearBoard(root); hiddenNotice(root); return; }
     const currency = board.currency;
     const monthRows = state.transactions.filter(tx => inBoard(tx) && txDay(tx).slice(0, 7) === board.month);
     const byDay = new Map();
@@ -214,6 +226,7 @@
       body = '<div class="panel db-list">' + (days.length ? days.map(dayBlock).join('') : '<div class="empty-state">No ' + (board.together ? '' : esc(currency) + ' ') + 'transactions in ' + monthTitle(board.month) + '. Use the arrows to move between months.</div>') + '</div>';
     }
     root.innerHTML = body;
+    hiddenNotice(root);
   }
 
   function shiftMonth(delta) {
@@ -2023,6 +2036,9 @@
   document.querySelectorAll('[data-daily-mode]').forEach(button => button.addEventListener('click', () => { savePreferences({ boardMode:button.dataset.dailyMode }); renderDailyBoard(); }));
   document.querySelectorAll('[data-board-unit]').forEach(button => button.addEventListener('click', () => { savePreferences({ boardUnit:button.dataset.boardUnit }); renderDailyBoard(); }));
   document.getElementById('daily-board').addEventListener('click', event => {
+    const show = event.target.closest('[data-board-show]');
+    if (show) { savePreferences({ boardCurrency:show.dataset.boardShow }); renderDailyBoard(); return; }
+    if (event.target.closest('[data-board-together]')) { savePreferences({ multi:'convert', spendCurrency:null, trendCurrency:null, boardCurrency:null }); renderAll(); return; }
     const month = event.target.closest('[data-board-month]');
     if (month) { board.month = month.dataset.boardMonth; savePreferences({ boardUnit:'month' }); renderDailyBoard(); }
   });

@@ -107,6 +107,15 @@ function showOwnerName(user, displayName) {
   document.getElementById('profile-avatar').textContent = initials;
 }
 
+// The session kept in the browser can be older than the preferences saved from another device, so ask for the account as it is now.
+async function freshUser(cached) {
+  try {
+    const late = new Promise(resolve => setTimeout(resolve, 4000, null));
+    const result = await Promise.race([db.auth.getUser(), late]);
+    return result?.data?.user?.id === cached.id ? result.data.user : cached;
+  } catch { return cached; }
+}
+
 async function openWorkspace(session) {
   document.getElementById('auth-gate').classList.add('hidden');
   document.getElementById('app-shell').classList.add('hidden');
@@ -118,7 +127,7 @@ async function openWorkspace(session) {
     if (profileResult.error) throw profileResult.error;
     state.onboardingCompleted = Boolean(profileResult.data.onboarding_completed_at);
     state.mainCurrency = profileResult.data.default_currency || 'USD';
-    loadPreferences(session.user);
+    loadPreferences(await freshUser(session.user));
     await loadWorkspaceData();
     if (state.onboardingCompleted && !state.accounts.length) {
       await ensureStarterAccount();

@@ -1,12 +1,19 @@
-const CACHE_NAME = 'buddi-shell-v41';
+const CACHE_NAME = 'buddi-shell-v99';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=20261220-design-system',
-  './app.js?v=20261220-design-system',
-  './supabase-client.js',
+  './styles.css?v=20261222-table',
+  './icons.js?v=20261222-table',
+  './app.js?v=20261222-table',
+  './google-login.js?v=20261222-table',
+  './features.js?v=20261222-table',
+  './connections.js?v=20261222-table',
+  './bill.js?v=20261222-table',
+  './supabase-client.js?v=20261222-table',
+  './assets/vendor/supabase-2.121.0.js',
   './manifest.webmanifest',
-  './assets/buddi-icon.svg'
+  './assets/buddi-icon.svg',
+  './assets/buddi-icon-180.png'
 ];
 
 self.addEventListener('install', event => {
@@ -28,8 +35,13 @@ self.addEventListener('fetch', event => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(response => {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+      // Only the app itself is the offline page, not website/ or an error page.
+      const path = new URL(request.url).pathname;
+      const root = new URL('./', self.location.href).pathname;
+      if (response.ok && (path === root || path === root + 'index.html')) {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+      }
       return response;
     }).catch(() => caches.match('./index.html')));
     return;

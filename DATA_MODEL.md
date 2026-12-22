@@ -146,3 +146,11 @@ The import metadata migration is `supabase/migrations/202612070001_import_batche
 4. Are cross-currency transfers allowed, and if so, how are both account-side amounts, rate, and fees recorded?
 
 The owner has confirmed how `Balance Update` is classified. Its direction can be carried over from the existing `Income/Expense` field. Imported expenses on a shared-balance account are posted as paid by the person the profile names; the owner can edit any that were actually split.
+
+## Expense types, icons and categories
+
+- A **type** says what an expense is (bar, taxi, pharmacy). Types are the same for every user and live in `EXPENSE_TYPES` in `icons.js`. Each type has one icon, used on every screen. Type keys are stored, so they are never renamed.
+- A **category** belongs to each person. `categoryForType(type)` returns the category that person uses most for a type, or the usual one while they have little history.
+- The type is worked out from the description, then the category. It is not stored on transactions. `type_rules` stores what the owner fixed by hand, for one name or a whole category (`source = 'user'`), and what the AI answered about a name the rules did not know (`source = 'ai'`). The owner's choice always wins.
+- An unknown name is sent once to Google AI (Gemini) through `parse-transaction`, with the type list and the owner's category names. Amounts, dates, accounts, history and names of known people are not sent.
+- Prepared for later, not built: when shared expenses reach a friend's own Buddi, the expense will need to carry its type, and the friend's app will choose the friend's category with `categoryForType`.

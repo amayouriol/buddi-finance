@@ -10,11 +10,9 @@
   "background_color": "#F8F9FA",
   "theme_color": "#F8F9FA",
   "icons": [
-    {
-      "src": "assets/buddi-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
+    { "src": "assets/buddi-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/buddi-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/buddi-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/buddi-icon.svg", "sizes": "any", "type": "image/svg+xml" }
   ]
 }

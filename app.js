@@ -1,11 +1,13 @@
 const db = window.buddiSupabase;
-const state = { user: null, accounts: [], groups: [], members: [], transactions: [], attachments: [], budgets: [], editingBudgetId: null, editingAccountId: null, editingTransactionId: null, editingSettlementId: null, friends: [], pendingReceipt: null, receiptPreviewUrl: null, entryKind: 'personal_expense', spendCurrency: null, myShareEdited: false, settlementMemberId: null, settlementCurrency: null, authStep: 'email', onboardingCompleted: false, onboardingStep: 0, onboardingFinishing: false };
+const state = { user: null, accounts: [], archivedAccounts: [], archivedOpen: false, groups: [], members: [], transactions: [], attachments: [], budgets: [], budgetPeriod: { unit:'month', anchor:null }, budgetCurrency: null, editingBudgetId: null, editingAccountId: null, editingTransactionId: null, editingSettlementId: null, friends: [], pendingReceipt: null, receiptPreviewUrl: null, entryKind: 'personal_expense', spendCurrency: null, myShareEdited: false, settlementMemberId: null, settlementCurrency: null, authStep: 'email', onboardingCompleted: false, onboardingStep: 0, onboardingFinishing: false };
+state.prefs = {};
+state.mainCurrency = 'USD';
 let installPrompt = null;
 const categories = [
-  { name: 'Groceries', color: '#D4F038', icon: '🛒' }, { name: 'Eating Out', color: '#121417', icon: '🍽' },
-  { name: 'Transport', color: '#64748B', icon: '↗' }, { name: 'House', color: '#AEB6C1', icon: '⌂' },
-  { name: 'Fun', color: '#3E4654', icon: '✳' }, { name: 'Life style', color: '#D5DAE0', icon: '•' },
-  { name: 'Utilities', color: '#8A94A3', icon: '⌁' }, { name: 'Other expense', color: '#E6E9ED', icon: '•' }
+  { name: 'Groceries', color: '#D4F038' }, { name: 'Eating Out', color: '#121417' },
+  { name: 'Transport', color: '#64748B' }, { name: 'House', color: '#AEB6C1' },
+  { name: 'Fun', color: '#3E4654' }, { name: 'Life style', color: '#D5DAE0' },
+  { name: 'Utilities', color: '#8A94A3' }, { name: 'Other expense', color: '#E6E9ED' }
 ];
 let xlsxLoadPromise = null;
 let historyPreviewContext = null;
@@ -13,13 +15,21 @@ let collapsedAccountGroups = new Set();
 let activeAccountDrag = null;
 let touchAccountDrag = null;
 try { collapsedAccountGroups = new Set(JSON.parse(localStorage.getItem('buddi-collapsed-account-groups') || '[]')); } catch {}
-const money = (amount, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.round((Number(amount) || 0) * 100) / 100 || 0);
+// "$" alone could be any of several countries, so dollars are written US$. A space that never breaks the line goes before the amount.
+const money = (amount, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.round((Number(amount) || 0) * 100) / 100 || 0).replace(/^(-?)\$/, '$1US$$\u00a0');
+const formatMoney = money;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 const dateLabel = value => new Date(String(value).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric' });
 const monthKey = value => String(value).slice(0, 7);
-const currentMonth = new Date().toISOString().slice(0, 7);
-const accountFor = id => state.accounts.find(account => account.id === id);
-const groupFor = id => state.groups.find(group => group.id === id);
+const currentMonth = new Date().toLocaleDateString('en-CA').slice(0, 7);
+const accountFor = id => state.accounts.find(account => account.id === id) || state.archivedAccounts.find(account => account.id === id);
+// Accounts offered when editing a movement: the active ones, plus any archived account that movement already uses.
+const accountsForEdit = tx => state.accounts.concat(state.archivedAccounts.filter(account => tx && [tx.accountId, tx.sourceAccountId, tx.destinationAccountId].includes(account.id)));
+const accountTransactions = id => state.transactions.filter(tx => tx.accountId === id || tx.sourceAccountId === id || tx.destinationAccountId === id);
+const groupFor = id => state.groups.find(group => group.id === id) || (state.directGroup?.id === id ? state.directGroup : undefined);
+// Shared money with people outside any group lives in one hidden "direct" group per owner.
+const DIRECT_LABEL = 'Individual';
+const isDirectGroup = group => Boolean(group?.is_direct);
 const memberFor = id => state.members.find(member => member.id === id);
 const splitCents = (amount, count) => { const cents = Math.max(0, Math.round(Number(amount) * 100)); const base = Math.floor(cents / count); const rem = cents % count; return Array.from({ length:count }, (_, i) => (base + (i < rem ? 1 : 0)) / 100); };
 const participantNames = () => { const seen = new Set(); return document.getElementById('friends').value.split(',').map(v => v.trim()).filter(v => { const k = v.toLowerCase(); if (!v || seen.has(k)) return false; seen.add(k); return true; }); };
@@ -30,12 +40,12 @@ function showAuth() { document.getElementById('app-shell').classList.add('hidden
 function setAuthStep(step) {
   state.authStep = step;
   const codeStep = step === 'code';
-  document.getElementById('auth-title').textContent = codeStep ? 'Check your local inbox' : 'Sign in to your space';
-  document.getElementById('auth-description').textContent = codeStep ? 'Enter the one-time code sent to ' + document.getElementById('auth-email').value.trim() + '.' : 'Enter your email. We’ll send a one-time code to the local inbox.';
+  document.getElementById('auth-title').textContent = codeStep ? (window.buddiIsLocal ? 'Check your local inbox' : 'Check your email') : 'Sign in to your space';
+  document.getElementById('auth-description').textContent = codeStep ? 'Enter the one-time code sent to ' + document.getElementById('auth-email').value.trim() + '.' : (window.buddiIsLocal ? 'Enter your email. We’ll send a one-time code to the local inbox.' : 'Enter your email. We’ll send you a one-time code.');
   document.getElementById('auth-email-field').classList.toggle('hidden', codeStep);
   document.getElementById('auth-code-field').classList.toggle('hidden', !codeStep);
   document.getElementById('auth-code').required = codeStep;
-  document.getElementById('mailpit-link').classList.toggle('hidden', !codeStep);
+  document.getElementById('mailpit-link').classList.toggle('hidden', !codeStep || !window.buddiIsLocal);
   document.getElementById('auth-submit').innerHTML = codeStep ? 'Verify code <span>→</span>' : 'Send sign-in code <span>→</span>';
   document.getElementById('auth-error').classList.add('hidden');
 }
@@ -58,8 +68,43 @@ async function beginAuthentication(event) {
       if (!result.data.session) throw new Error('No session was returned. Check the code and try again.');
       await openWorkspace(result.data.session);
     }
-  } catch (error) { showAuthError(error.message || 'Could not sign in. Try again.'); }
+  } catch (error) { showAuthError(/signups? not allowed/i.test(error.message || '') ? 'This email does not have access to Buddi yet.' : error.message || 'Could not sign in. Try again.'); }
   finally { setBusy(button, false, original); }
+}
+
+/* ---------- Preferences: how things are shown, never what is recorded ---------- */
+// Kept on this device and on the sign-in account, so they survive signing out and reach other devices.
+const preferencesKey = () => 'buddi-preferences:' + state.user.id;
+let preferencesTimer = null;
+function loadPreferences(user) {
+  let local = {};
+  try { local = JSON.parse(localStorage.getItem(preferencesKey()) || '{}') || {}; } catch {}
+  const account = user.user_metadata?.buddi_preferences || {};
+  state.prefs = Object.assign({ multi:'separate', rate:null }, (local.savedAt || 0) >= (account.savedAt || 0) ? local : account);
+  state.budgetCurrency = null;
+}
+async function syncPreferences() {
+  if (!preferencesTimer) return;
+  clearTimeout(preferencesTimer);
+  preferencesTimer = null;
+  try { await db.auth.updateUser({ data:{ buddi_preferences:state.prefs } }); } catch {} // the copy on this device still works
+}
+function savePreferences(changes) {
+  Object.assign(state.prefs, changes, { savedAt:Date.now() });
+  try { localStorage.setItem(preferencesKey(), JSON.stringify(state.prefs)); } catch {}
+  clearTimeout(preferencesTimer);
+  preferencesTimer = setTimeout(syncPreferences, 800);
+}
+// The currency a view starts with: the last one chosen there, then the main currency.
+const startingCurrency = (chosen, available) => [chosen, state.mainCurrency].find(currency => available.includes(currency)) || available[0];
+
+function showOwnerName(user, displayName) {
+  const name = displayName || (user.email || 'Buddi owner').split('@')[0].replace(/[._-]+/g, ' ').trim() || 'Buddi owner';
+  const initials = name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase() || 'B';
+  state.ownerName = name;
+  document.getElementById('owner-name').textContent = name.split(' ')[0];
+  document.getElementById('profile-name').textContent = name;
+  document.getElementById('profile-avatar').textContent = initials;
 }
 
 async function openWorkspace(session) {
@@ -69,28 +114,23 @@ async function openWorkspace(session) {
   try {
     const profile = await db.from('profiles').upsert({ id:session.user.id, locale:navigator.language?.slice(0, 2) || 'en', default_currency:'USD' }, { onConflict:'id', ignoreDuplicates:true });
     if (profile.error) throw profile.error;
-    const profileResult = await db.from('profiles').select('onboarding_completed_at').eq('id', session.user.id).single();
+    const profileResult = await db.from('profiles').select('onboarding_completed_at, display_name, default_currency').eq('id', session.user.id).single();
     if (profileResult.error) throw profileResult.error;
     state.onboardingCompleted = Boolean(profileResult.data.onboarding_completed_at);
+    state.mainCurrency = profileResult.data.default_currency || 'USD';
+    loadPreferences(session.user);
     await loadWorkspaceData();
     if (state.onboardingCompleted && !state.accounts.length) {
       await ensureStarterAccount();
       await loadWorkspaceData();
     }
-    const name = (session.user.email || 'Buddi owner').split('@')[0].replace(/[._-]+/g, ' ').trim() || 'Buddi owner';
-    const initials = name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase() || 'B';
-    document.getElementById('owner-name').textContent = name.split(' ')[0];
-    document.getElementById('profile-name').textContent = name;
-    document.getElementById('profile-avatar').textContent = initials;
-    document.getElementById('top-avatar').textContent = initials;
-    document.querySelector('.workspace-avatar').textContent = initials.charAt(0) || 'B';
-    document.querySelector('.workspace-name strong').textContent = name + "'s space";
+    showOwnerName(session.user, profileResult.data.display_name);
     renderAll();
     document.getElementById('app-shell').classList.remove('hidden');
     if (!state.onboardingCompleted) openSetup(0);
   } catch (error) {
     showAuth();
-    showAuthError('Could not load your local workspace: ' + (error.message || error));
+    showAuthError('Could not load your workspace: ' + (error.message || error));
   }
 }
 
@@ -115,21 +155,26 @@ async function selectAll(buildQuery, pageSize = 1000) {
 
 async function loadWorkspaceData() {
   const results = await Promise.all([
-    db.from('accounts').select('*').eq('is_active', true).order('created_at'),
+    db.from('accounts').select('*').order('created_at'),
     db.from('groups').select('*').order('created_at', { ascending:false }),
     db.from('group_members').select('*').order('created_at'),
-    selectAll(() => db.from('transactions').select('*').or('status.eq.posted,and(status.eq.draft,capture_source.eq.import)').order('occurred_at', { ascending:false }).order('id')),
+    selectAll(() => db.from('transactions').select('*').or('status.eq.posted,and(status.eq.draft,capture_source.eq.import)').order('occurred_at', { ascending:false }).order('created_at', { ascending:false }).order('id')),
     selectAll(() => db.from('transaction_splits').select('*').order('id')),
     db.from('attachments').select('id, transaction_id, storage_path, mime_type'),
-    db.from('budgets').select('*').order('category')
+    db.from('budgets').select('*').order('category'),
+    loadTypeRules()
   ]);
   for (const result of results) if (result.error) throw result.error;
-  const [accounts, groups, members, transactions, splits, attachments, budgets] = results.map(result => result.data);
-  state.accounts = accounts;
+  const [accounts, groups, members, savedTransactions, splits, attachments, budgets] = results.map(result => result.data);
+  const transactions = savedTransactions.filter(row => row.id !== pendingDelete?.tx.id);
+  state.accounts = accounts.filter(account => account.is_active);
+  state.archivedAccounts = accounts.filter(account => !account.is_active);
   state.attachments = attachments;
   state.budgets = budgets;
   state.members = members;
-  state.groups = groups.map(group => Object.assign({}, group, { members:members.filter(member => member.group_id === group.id) }));
+  const withMembers = groups.map(group => Object.assign({}, group, { members:members.filter(member => member.group_id === group.id) }));
+  state.directGroup = withMembers.find(isDirectGroup) || null;
+  state.groups = withMembers.filter(group => !isDirectGroup(group));
   const splitMap = new Map();
   for (const split of splits) { const rows = splitMap.get(split.transaction_id) || []; rows.push(split); splitMap.set(split.transaction_id, rows); }
   state.transactions = transactions.map(row => {
@@ -139,14 +184,14 @@ async function loadWorkspaceData() {
     const txSplits = splitMap.get(row.id) || [];
     const ownerSplit = txSplits.find(split => split.is_owner);
     return {
-      id:row.id, title:row.description, category:row.category || '', account:own?.name || '', accountId:row.account_id, status:row.status,
+      id:row.id, title:row.description, note:row.note || '', category:row.category || '', account:own?.name || '', accountId:row.account_id, status:row.status,
       currency:row.currency, date:String(row.occurred_at).slice(0, 10), amount:Number(row.amount), usdAmount:row.usd_amount_snapshot === null || row.usd_amount_snapshot === undefined ? null : Number(row.usd_amount_snapshot),
       kind:row.type === 'shared_expense' ? 'shared' : row.type, mine:Number(ownerSplit?.share_amount ?? (row.status === 'draft' ? 0 : row.amount)),
       sourceAccountId:row.source_account_id, sourceAccount:accountFor(row.source_account_id)?.name || '',
       destinationAccountId:row.destination_account_id, destinationAccount:accountFor(row.destination_account_id)?.name || '',
       destinationAmount:Number(row.destination_amount ?? row.amount), destinationCurrency:row.destination_currency || row.currency, adjustmentDirection:row.adjustment_direction,
       friends:txSplits.filter(split => !split.is_owner).map(split => memberFor(split.group_member_id)?.display_name).filter(Boolean).concat(row.status === 'draft' && payer ? [payer.display_name] : []),
-      groupName:group?.name || '', payerName:payer?.display_name || 'You', payerMemberId:row.payer_member_id,
+      groupName:isDirectGroup(group) ? DIRECT_LABEL : group?.name || '', payerName:payer?.display_name || 'You', payerMemberId:row.payer_member_id,
       counterpartyMemberId:row.counterparty_member_id, counterpartyName:memberFor(row.counterparty_member_id)?.display_name || '',
       groupId:row.group_id, splits:txSplits.filter(split => !split.is_owner),
       receiptPath:attachments.find(attachment => attachment.transaction_id === row.id)?.storage_path || ''
@@ -189,7 +234,7 @@ function calculateFriendBalances() {
   state.friends = [...balances.values()].filter(friend => Math.abs(friend.balance) >= 0.005).map(friend => {
     const group = groupFor(friend.groupId);
     return Object.assign(friend, {
-      initial:friend.name.charAt(0).toUpperCase(), color:memberColor(friend.memberId), note:(group?.name || 'Shared expenses') + ' · ' + friend.currency,
+      initial:friend.name.charAt(0).toUpperCase(), color:memberColor(friend.memberId), note:(isDirectGroup(group) ? DIRECT_LABEL : group?.name || 'Shared expenses') + ' · ' + friend.currency,
       amount:Math.abs(friend.balance), owes:friend.balance >= 0
     });
   });
@@ -228,31 +273,6 @@ function accountBalance(account) {
   return balance;
 }
 
-// Approximate USD value of an account, using each movement's stored USD snapshot (never a current exchange rate).
-// complete is false when a non-USD movement or opening balance has no snapshot, so the total is only partial.
-function accountUsdBalance(account) {
-  let complete = true;
-  const opening = Number(account.opening_balance || 0);
-  let value = account.currency === 'USD' ? opening : 0;
-  if (account.currency !== 'USD' && opening) complete = false;
-  const usdOf = tx => {
-    if (tx.currency === 'USD') return tx.amount;
-    if (tx.usdAmount === null || tx.usdAmount === undefined) { complete = false; return 0; }
-    return tx.usdAmount;
-  };
-  for (const tx of state.transactions) {
-    if (tx.status === 'draft') continue;
-    if (tx.kind === 'transfer') {
-      if (tx.sourceAccountId === account.id) value -= usdOf(tx);
-      if (tx.destinationAccountId === account.id) value += tx.destinationCurrency === 'USD' ? tx.destinationAmount : usdOf(tx);
-      continue;
-    }
-    if (tx.accountId !== account.id) continue;
-    if (tx.kind === 'settlement_received' || tx.kind === 'income' || tx.kind === 'expense_refund' || (tx.kind === 'balance_adjustment' && tx.adjustmentDirection === 'increase')) value += usdOf(tx);
-    else value -= usdOf(tx);
-  }
-  return { value, complete };
-}
 const accountCurrencyOrder = currency => currency === 'PEN' ? 0 : currency === 'USD' ? 1 : 2;
 function accountClusterKey(account) { return String(account.name || '').trim().toLowerCase(); }
 // Accounts that share a name inside one group are one real account held in several currencies (for example a dual-currency card).
@@ -268,19 +288,15 @@ function clusterAccounts(accounts) {
 }
 function balanceSummary(accounts) {
   const byCurrency = new Map();
-  let usd = 0, complete = true;
   for (const account of accounts) {
     byCurrency.set(account.currency, (byCurrency.get(account.currency) || 0) + accountBalance(account));
-    const approx = accountUsdBalance(account);
-    usd += approx.value;
-    if (!approx.complete) complete = false;
   }
   const currencies = [...byCurrency.keys()].sort((a, b) => accountCurrencyOrder(a) - accountCurrencyOrder(b));
-  return { currencies, byCurrency, usd, complete, mixed:currencies.length > 1 };
+  return { currencies, byCurrency, mixed:currencies.length > 1 };
 }
-function approxUsdLabel(summary) {
-  return '≈ ' + money(summary.usd, 'USD') + (summary.complete ? '' : '*');
-}
+// features.js fills these in with the one exchange rate from Settings.
+function approxUsdLabel() { return ''; }
+function approxTitle() { return ''; }
 
 function accountLayout() {
   const key = 'buddi-account-layout:' + (state.user?.id || 'local');
@@ -294,8 +310,21 @@ function saveAccountLayout(layout) {
 }
 function accountGroupName(account) { return String(account.group_name || 'Other').trim() || 'Other'; }
 
+// Every amount sits under its currency, in the same column all the way down the page. Nothing is mixed: a card in soles and dollars keeps its two balances.
+function accountColumns(currencies, cell) { return '<span class="account-columns">' + currencies.map(currency => cell(currency) || '<span class="account-none" aria-hidden="true">–</span>').join('') + '</span>'; }
+const plainAmount = (amount, currency) => money(amount, currency).replace(/^(-?)[^\d-]+/, '$1');
+// What there is in all the accounts. A card with debt has a negative balance, so it is already taken away. Each account counts once.
+function renderAccountWorth(summary) {
+  const box = document.getElementById('account-worth'), one = summary.mixed && approxUsdLabel(summary), joined = /^Total /.test(one);
+  box.classList.toggle('hidden', !state.accounts.length);
+  const each = summary.currencies.map(currency => '<span>' + money(summary.byCurrency.get(currency), currency) + '</span>').join('');
+  box.innerHTML = '<div><h2>Net worth</h2><strong>' + (joined ? esc(one.replace('Total ', '')) : each) + '</strong></div>' + (joined ? '<p class="account-worth-each">' + each + '</p>' : one ? '<p class="account-worth-each"><span>' + esc(one) + '</span></p>' : '') + '<small>The money in your accounts, minus what your cards owe. What friends owe you is not included.</small>';
+}
+
 function renderAccounts() {
-  const layout = accountLayout();
+  const layout = accountLayout(), everything = balanceSummary(state.accounts), currencies = everything.currencies;
+  document.getElementById('account-page-list').style.setProperty('--currencies', currencies.length || 1);
+  renderAccountWorth(everything);
   for (const account of state.accounts) {
     const name = accountGroupName(account);
     if (!layout.groups.some(group => group.toLowerCase() === name.toLowerCase())) layout.groups.push(name);
@@ -308,15 +337,13 @@ function renderAccounts() {
     const collapsed = collapsedAccountGroups.has(groupName);
     const clusters = clusterAccounts([...accounts].sort((a, b) => (layout.accountOrder[a.id] ?? Number.MAX_SAFE_INTEGER) - (layout.accountOrder[b.id] ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency)));
     const rows = clusters.map(({ primary:account, members }) => {
-      const summary = balanceSummary(members);
-      const balances = members.map(member =>
-        '<button type="button" class="account-currency-balance" data-edit-account="' + esc(member.id) + '" title="Edit ' + esc(member.name) + ' · ' + esc(member.currency) + '">' + money(accountBalance(member), member.currency) + '</button>'
-      ).join('') + (summary.mixed ? '<span class="account-approx-total" title="Uses the USD value saved with each movement' + (summary.complete ? '' : '; some movements have no USD value') + '">' + approxUsdLabel(summary) + '</span>' : '');
-      return '<div class="account-page-row" data-account-id="' + esc(account.id) + '" data-account-group="' + esc(groupName) + '" data-drop-account="' + esc(account.id) + '"><span class="account-drag-handle" draggable="true" data-drag-account="' + esc(account.id) + '" title="Drag to reorder or move groups" aria-label="Drag ' + esc(account.name) + '">⠿</span><span class="account-dot"></span><span class="account-page-name"><strong>' + esc(account.name) + '</strong><small>' + members.map(member => esc(member.currency)).join(' · ') + '</small></span><span class="account-page-balance">' + balances + '</span><button type="button" class="account-page-edit" data-edit-account="' + esc(account.id) + '">Edit</button></div>';
+      const balances = accountColumns(currencies, currency => members.filter(member => member.currency === currency).map(member => { const amount = accountBalance(member); return '<button type="button" class="account-currency-balance' + (amount < -0.004 ? ' is-debt' : '') + '" data-edit-account="' + esc(member.id) + '" title="Edit ' + esc(member.name) + ' · ' + esc(member.currency) + '" aria-label="' + esc(member.name + ', ' + money(amount, currency)) + '">' + plainAmount(amount, currency) + '</button>'; }).join(''));
+      return '<div class="account-page-row" data-account-id="' + esc(account.id) + '" data-account-group="' + esc(groupName) + '" data-drop-account="' + esc(account.id) + '" data-swipe="' + esc(account.id) + '" data-swipe-edit data-swipe-account><span class="account-drag-handle" draggable="true" data-drag-account="' + esc(account.id) + '" title="Drag to move this account" aria-label="Drag ' + esc(account.name) + '">⠿</span><span class="account-dot"></span><span class="account-page-name"><strong><button type="button" class="row-title" data-edit-account="' + esc(account.id) + '" title="Edit ' + esc(account.name) + '">' + esc(account.name) + '</button></strong></span>' + balances + '</div>';
     }).join('');
     const groupSummary = balanceSummary(accounts);
-    const groupTotals = accounts.length ? '<span class="account-group-totals">' + groupSummary.currencies.map(currency => '<span>' + money(groupSummary.byCurrency.get(currency), currency) + '</span>').join('') + (groupSummary.mixed ? '<span class="account-approx-total">' + approxUsdLabel(groupSummary) + '</span>' : '') + '</span>' : '';
-    return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + '</span><small>' + clusters.length + '</small></button>' + groupTotals + '<span class="account-group-drag-handle" draggable="true" data-drag-group="' + esc(groupName) + '" title="Drag to reorder groups" aria-label="Drag ' + esc(groupName) + ' group">⠿</span></div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
+    const groupTotals = accounts.length ? accountColumns(currencies, currency => '<span class="account-group-total"><small>' + (currency === 'USD' ? 'US$' : esc(currency)) + '</small>' + (groupSummary.byCurrency.has(currency) ? '<b' + (groupSummary.byCurrency.get(currency) < -0.004 ? ' class="is-debt"' : '') + '>' + plainAmount(groupSummary.byCurrency.get(currency), currency) + '</b>' : '<b class="account-none">–</b>') + '</span>') : '';
+    const together = groupSummary.mixed ? '<small class="account-approx-total" title="' + esc(approxTitle(groupSummary)) + '">' + approxUsdLabel(groupSummary) + '</small>' : '';
+    return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
   }).join('');
   document.getElementById('account-group-options').innerHTML = groups.map(([groupName]) => '<option value="' + esc(groupName) + '"></option>').join('');
   document.getElementById('account').innerHTML = state.accounts.map(account =>
@@ -326,6 +353,66 @@ function renderAccounts() {
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
   updateTransferDestinationOptions();
+  renderArchivedAccounts();
+  renderAccountFilter();
+}
+
+function renderArchivedAccounts() {
+  const box = document.getElementById('archived-accounts');
+  const archived = [...state.archivedAccounts].sort((a, b) => a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency));
+  box.classList.toggle('hidden', !archived.length);
+  const rows = archived.map(account => {
+    const history = accountTransactions(account.id);
+    const last = history.reduce((latest, tx) => tx.date > latest ? tx.date : latest, '');
+    const activity = history.length ? history.length.toLocaleString('en-US') + (history.length === 1 ? ' transaction' : ' transactions') + ' · last in ' + new Date(last + 'T12:00:00').toLocaleDateString('en-US', { month:'short', year:'numeric' }) : 'No transactions';
+    return '<div class="archived-row"><span class="account-page-name"><strong>' + esc(account.name) + '</strong><small>' + esc(account.currency) + ' · ' + activity + '</small></span><span class="account-page-balance">' + money(accountBalance(account), account.currency) + '</span><span class="archived-actions">' +
+      (history.length ? '<button type="button" class="account-page-edit" data-account-history="' + esc(account.id) + '" aria-label="View history of ' + esc(account.name) + ' ' + esc(account.currency) + '">View history</button>' : '') +
+      '<button type="button" class="account-page-edit" data-reactivate-account="' + esc(account.id) + '" aria-label="Reactivate ' + esc(account.name) + ' ' + esc(account.currency) + '">Reactivate</button></span></div>';
+  }).join('');
+  box.innerHTML = '<button type="button" class="account-group-heading" data-toggle-archived aria-expanded="' + state.archivedOpen + '"><span class="account-group-caret">' + (state.archivedOpen ? '⌄' : '›') + '</span><span>Archived</span><small>' + archived.length + '</small></button><div' + (state.archivedOpen ? '' : ' hidden') + '><p class="archived-note">Hidden from your balances and from new entries. Their history is kept.</p>' + rows + '</div>';
+}
+
+function renderAccountFilter() {
+  const select = document.getElementById('filter-account');
+  const previous = select.value || 'all';
+  const options = accounts => [...accounts].sort((a, b) => a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency)).map(account => '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>').join('');
+  select.innerHTML = '<option value="all">All accounts</option><optgroup label="Active">' + options(state.accounts) + '</optgroup>' + (state.archivedAccounts.length ? '<optgroup label="Archived">' + options(state.archivedAccounts) + '</optgroup>' : '');
+  select.value = previous === 'all' || accountFor(previous) ? previous : 'all';
+}
+
+function openAccountHistory(accountId) {
+  document.getElementById('clear-transaction-filters').click();
+  document.getElementById('filter-account').value = accountId;
+  document.getElementById('transaction-filters').classList.remove('hidden');
+  document.getElementById('transaction-filters-toggle').setAttribute('aria-expanded', 'true');
+  renderTransactions();
+  setView('transactions');
+}
+
+async function setAccountArchived(account, archived) {
+  const result = await db.from('accounts').update({ is_active:!archived }).eq('id', account.id).select('id').single();
+  if (result.error) throw result.error;
+  await loadWorkspaceData();
+  renderAll();
+}
+
+async function archiveEditingAccount() {
+  const account = state.accounts.find(item => item.id === state.editingAccountId);
+  if (!account) return;
+  if (!accountMovements(account.id)) { closeAccountModal(); askDeleteAccount(account.id); return; }
+  const errorBox = document.getElementById('account-form-error');
+  if (state.accounts.length === 1) { errorBox.textContent = 'Keep at least one active account.'; errorBox.classList.remove('hidden'); return; }
+  const balance = accountBalance(account);
+  const warning = Math.abs(balance) >= 0.005 ? '\n\nIt still has a balance of ' + money(balance, account.currency) + ', which will leave your total balance.' : '';
+  if (!window.confirm('Archive ' + account.name + ' · ' + account.currency + '? Its history is kept and you can reactivate it any time.' + warning)) return;
+  const button = document.getElementById('archive-account');
+  button.disabled = true;
+  try {
+    await setAccountArchived(account, true);
+    closeAccountModal();
+    showToast(account.name + ' archived.');
+  } catch (error) { errorBox.textContent = error.message || 'Could not archive this account.'; errorBox.classList.remove('hidden'); }
+  finally { button.disabled = false; }
 }
 
 function sortedAccountsInGroup(groupName) {
@@ -355,6 +442,103 @@ async function createAccountGroup() {
     renderAccounts();
     showToast(clean + ' group created. Drag accounts into it.');
   } catch (error) { showToast(error.message || 'Could not create this account group.'); }
+}
+
+// The accounts stay in the group, in the same order: only the name changes, also for archived ones.
+async function renameAccountGroup(groupName) {
+  const answer = window.prompt('New name for the group ' + groupName + ':', groupName);
+  if (answer === null) return;
+  const clean = answer.trim(), same = name => name.toLowerCase() === groupName.toLowerCase();
+  if (!clean) { showToast('Enter a group name.'); return; }
+  if (clean === groupName) return;
+  if (accountLayout().groups.some(group => !same(group) && group.toLowerCase() === clean.toLowerCase())) { showToast('You already have a group called ' + clean + '. Drag the accounts into it instead.'); return; }
+  const ids = state.accounts.concat(state.archivedAccounts).filter(account => same(accountGroupName(account))).map(account => account.id);
+  if (ids.length) {
+    const result = await db.from('accounts').update({ group_name:clean }).in('id', ids);
+    if (result.error) { showToast('Could not rename the group: ' + result.error.message); return; }
+  }
+  const layout = accountLayout();
+  layout.groups = layout.groups.map(group => same(group) ? clean : group);
+  saveAccountLayout(layout);
+  if (collapsedAccountGroups.delete(groupName)) { collapsedAccountGroups.add(clean); localStorage.setItem('buddi-collapsed-account-groups', JSON.stringify([...collapsedAccountGroups])); }
+  await loadWorkspaceData();
+  renderAll();
+  showToast('The group is now called ' + clean + '.');
+}
+
+/* ---------- Delete a group: its accounts move to another one first ---------- */
+let removingGroup = null;
+function askDeleteAccountGroup(groupName) {
+  const same = name => name.toLowerCase() === groupName.toLowerCase(), others = accountLayout().groups.filter(group => !same(group));
+  const inside = state.accounts.filter(account => same(accountGroupName(account))), archived = state.archivedAccounts.filter(account => same(accountGroupName(account)));
+  const all = inside.concat(archived), target = document.getElementById('remove-group-target');
+  if (all.length && !others.length) { showToast('This is your only group. Create another one first, so its accounts have a place.'); return; }
+  removingGroup = { name:groupName, ids:all.map(account => account.id) };
+  document.getElementById('remove-group-title').textContent = 'Delete the group ' + groupName + '?';
+  const count = [inside.length ? inside.length + (inside.length === 1 ? ' account' : ' accounts') : '', archived.length ? archived.length + ' archived' : ''].filter(Boolean).join(' and ');
+  document.getElementById('remove-group-text').textContent = all.length ? 'It has ' + count + '. They move to the group you choose. No account, balance or transaction is deleted.' : 'It is empty. No account or transaction is deleted.';
+  target.innerHTML = others.map(group => '<option value="' + esc(group) + '">' + esc(group) + '</option>').join('');
+  document.getElementById('remove-group-field').classList.toggle('hidden', !all.length);
+  document.getElementById('remove-group-confirm').textContent = all.length ? 'Move and delete group' : 'Delete group';
+  document.getElementById('remove-group-modal').classList.remove('hidden');
+  document.getElementById('remove-group-cancel').focus();
+}
+function closeRemoveGroup() { document.getElementById('remove-group-modal').classList.add('hidden'); removingGroup = null; }
+async function removeAccountGroup() {
+  if (!removingGroup) return;
+  const { name, ids } = removingGroup, target = document.getElementById('remove-group-target').value, button = document.getElementById('remove-group-confirm');
+  if (ids.length) {
+    button.disabled = true;
+    const result = await db.from('accounts').update({ group_name:target }).in('id', ids);
+    button.disabled = false;
+    if (result.error) { closeRemoveGroup(); showToast('Could not delete the group: ' + result.error.message); return; }
+  }
+  closeRemoveGroup();
+  const layout = accountLayout();
+  // The accounts that arrive go after the ones already there, in the order they had.
+  sortedAccountsInGroup(target).concat(sortedAccountsInGroup(name)).forEach((account, index) => { if (ids.length) layout.accountOrder[account.id] = index; });
+  layout.groups = layout.groups.filter(group => group.toLowerCase() !== name.toLowerCase());
+  saveAccountLayout(layout);
+  if (collapsedAccountGroups.delete(name)) localStorage.setItem('buddi-collapsed-account-groups', JSON.stringify([...collapsedAccountGroups]));
+  await loadWorkspaceData();
+  renderAll();
+  showToast('The group ' + name + ' was deleted.' + (ids.length ? ' Its accounts are now in ' + target + '.' : ''));
+}
+
+/* ---------- Delete an account: always with a warning, and never its history ---------- */
+const accountMovements = id => state.transactions.filter(tx => [tx.accountId, tx.sourceAccountId, tx.destinationAccountId].includes(id)).length;
+let removingAccounts = null;
+// One row can hold the same account in soles and dollars, so the question covers all of it.
+async function askDeleteAccount(accountId) {
+  await commitDelete();
+  const account = state.accounts.find(item => item.id === accountId);
+  if (!account) return;
+  const members = clusterAccounts(sortedAccountsInGroup(accountGroupName(account))).find(cluster => cluster.members.some(item => item.id === accountId)).members;
+  if (members.length === state.accounts.length) { showToast('Keep at least one active account.'); return; }
+  const movements = members.reduce((sum, item) => sum + accountMovements(item.id), 0), archive = movements > 0;
+  const balance = members.filter(item => Math.abs(accountBalance(item)) >= 0.005).map(item => money(accountBalance(item), item.currency)).join(' and ');
+  removingAccounts = { ids:members.map(item => item.id), name:account.name, archive };
+  document.getElementById('remove-account-title').textContent = archive ? 'Archive ' + account.name + ' instead?' : 'Delete ' + account.name + '?';
+  document.getElementById('remove-account-text').textContent = (archive
+    ? 'You are about to delete this account' + (members.length > 1 ? ', in ' + members.map(item => item.currency).join(' and ') : '') + ', but it has ' + movements.toLocaleString('en-US') + (movements === 1 ? ' transaction' : ' transactions') + '. Deleting it would break your history. If you archive it, it leaves your list, every transaction stays, and you can bring it back any time.'
+    : 'You are about to delete this account' + (members.length > 1 ? ', in ' + members.map(item => item.currency).join(' and ') : '') + '. It has no transactions. This cannot be undone.')
+    + (balance ? ' Its balance of ' + balance + ' will leave your total.' : '');
+  document.getElementById('remove-account-confirm').textContent = archive ? 'Archive account' : 'Delete account';
+  document.getElementById('remove-account-modal').classList.remove('hidden');
+  document.getElementById('remove-account-cancel').focus();
+}
+function closeRemoveAccount() { document.getElementById('remove-account-modal').classList.add('hidden'); removingAccounts = null; }
+async function removeAccounts() {
+  if (!removingAccounts) return;
+  const { ids, name, archive } = removingAccounts, button = document.getElementById('remove-account-confirm');
+  button.disabled = true;
+  const result = archive ? await db.from('accounts').update({ is_active:false }).in('id', ids) : await db.from('accounts').delete().in('id', ids);
+  button.disabled = false;
+  closeRemoveAccount();
+  if (result.error) { showToast('Could not ' + (archive ? 'archive' : 'delete') + ' ' + name + ': ' + result.error.message); return; }
+  await loadWorkspaceData();
+  renderAll();
+  showToast(name + (archive ? ' archived. Its transactions are still here.' : ' deleted.'));
 }
 
 async function moveAccount(accountId, targetGroupName, referenceAccountId = null, placement = 'before') {
@@ -394,18 +578,75 @@ async function moveAccount(accountId, targetGroupName, referenceAccountId = null
   }
 }
 
-async function reorderAccountGroup(groupName, targetGroupName, placement = 'before') {
-  if (groupName.toLowerCase() === targetGroupName.toLowerCase()) return;
+/* ---------- Drag a whole group: the groups fold into short rows and make room while it moves (mouse or finger) ---------- */
+const accountGroupSections = () => [...document.querySelectorAll('#account-page-list > [data-drop-group]')];
+function saveAccountGroupOrder() {
   const layout = accountLayout();
-  const ordered = [...layout.groups];
-  const movingIndex = ordered.findIndex(group => group.toLowerCase() === groupName.toLowerCase());
-  if (movingIndex < 0 || !ordered.some(group => group.toLowerCase() === targetGroupName.toLowerCase())) return;
-  const [moving] = ordered.splice(movingIndex, 1);
-  const targetIndex = ordered.findIndex(group => group.toLowerCase() === targetGroupName.toLowerCase());
-  ordered.splice(targetIndex + (placement === 'after' ? 1 : 0), 0, moving);
-  layout.groups = ordered;
+  layout.groups = accountGroupSections().map(section => section.dataset.dropGroup);
   saveAccountLayout(layout);
   renderAccounts();
+}
+let groupDrag = null;
+function placeDraggedGroup() {
+  const { section, y } = groupDrag;
+  for (const other of accountGroupSections()) {
+    if (other === section) continue;
+    const box = other.getBoundingClientRect(), middle = box.top + box.height / 2, below = section.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING;
+    if (below && y > middle) other.after(section);
+    else if (!below && y < middle) { other.before(section); return; }
+  }
+}
+function scrollWhileDragging() {
+  if (!groupDrag?.started) return;
+  const edge = 70, { y } = groupDrag, speed = y < edge ? -Math.ceil((edge - y) / 5) : y > window.innerHeight - edge ? Math.ceil((y - window.innerHeight + edge) / 5) : 0;
+  if (speed) { window.scrollBy(0, speed); placeDraggedGroup(); }
+  requestAnimationFrame(scrollWhileDragging);
+}
+function startGroupDrag(event) {
+  const handle = event.target.closest('[data-drag-group]');
+  // A mouse can hold the whole title bar; a finger needs the handle, so the page can still scroll.
+  const bar = handle || (event.pointerType === 'mouse' && !event.target.closest('.account-group-rename') && event.target.closest('.account-page-group-toolbar'));
+  if (!bar || event.button || event.isPrimary === false) return;
+  groupDrag = { section:bar.closest('[data-drop-group]'), pointer:event.pointerId, startX:event.clientX, startY:event.clientY, y:event.clientY, started:false };
+}
+function moveGroupDrag(event) {
+  if (!groupDrag || event.pointerId !== groupDrag.pointer) return;
+  groupDrag.y = event.clientY;
+  if (!groupDrag.started) {
+    if (Math.hypot(event.clientX - groupDrag.startX, event.clientY - groupDrag.startY) < 6) return;
+    const list = document.getElementById('account-page-list');
+    groupDrag.started = true;
+    list.classList.add('reordering-groups');
+    groupDrag.section.classList.add('dragging');
+    window.getSelection()?.removeAllRanges();
+    window.scrollBy(0, groupDrag.section.getBoundingClientRect().top + 24 - event.clientY); // stay under the pointer once folded
+    try { list.setPointerCapture(event.pointerId); } catch {}
+    requestAnimationFrame(scrollWhileDragging);
+  }
+  event.preventDefault();
+  placeDraggedGroup();
+}
+function endGroupDrag(event) {
+  if (!groupDrag || (event && event.pointerId !== groupDrag.pointer)) return;
+  const { started, section } = groupDrag;
+  groupDrag = null;
+  if (!started) return;
+  swipedAt = Date.now(); // the click that ends the drag must not fold the group
+  document.getElementById('account-page-list').classList.remove('reordering-groups');
+  section.classList.remove('dragging');
+  const name = section.dataset.dropGroup;
+  if (event?.type === 'pointerup') saveAccountGroupOrder(); else renderAccounts();
+  accountGroupSections().find(item => item.dataset.dropGroup === name)?.scrollIntoView({ block:'nearest' });
+}
+function moveGroupWithKeys(event) {
+  const handle = event.target.closest('[data-drag-group]'), step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+  if (!handle || !step) return;
+  event.preventDefault();
+  const section = handle.closest('[data-drop-group]'), other = step < 0 ? section.previousElementSibling : section.nextElementSibling, name = section.dataset.dropGroup;
+  if (!other) return;
+  if (step < 0) other.before(section); else other.after(section);
+  saveAccountGroupOrder();
+  accountGroupSections().find(item => item.dataset.dropGroup === name)?.querySelector('[data-drag-group]').focus();
 }
 
 // Where a dragged item lands relative to the element under the pointer: upper half = before, lower half = after.
@@ -418,16 +659,11 @@ function accountDropTargetAt(target, clientY) {
   if (!activeAccountDrag || !target) return null;
   const rowTarget = target.closest('[data-drop-account]');
   const groupTarget = target.closest('[data-drop-group]');
-  if (activeAccountDrag.type === 'account') {
-    if (rowTarget) return { element:rowTarget, group:rowTarget.dataset.accountGroup, referenceId:rowTarget.dataset.dropAccount, placement:accountDropPlacement(rowTarget, clientY) };
-    // Over a group's heading, the account goes to the top of that group; elsewhere in the group, to its end.
-    const firstRow = target.closest('.account-page-group-toolbar') && groupTarget?.querySelector('.account-group-items:not([hidden]) [data-drop-account]');
-    if (firstRow) return { element:firstRow, group:firstRow.dataset.accountGroup, referenceId:firstRow.dataset.dropAccount, placement:'before' };
-    if (groupTarget) return { element:groupTarget, group:groupTarget.dataset.dropGroup, referenceId:null, placement:'after' };
-    return null;
-  }
-  if (!groupTarget) return null;
-  return { element:groupTarget, group:groupTarget.dataset.dropGroup, placement:accountDropPlacement(groupTarget, clientY) };
+  if (rowTarget) return { element:rowTarget, group:rowTarget.dataset.accountGroup, referenceId:rowTarget.dataset.dropAccount, placement:accountDropPlacement(rowTarget, clientY) };
+  // Over a group's heading, the account goes to the top of that group; elsewhere in the group, to its end.
+  const firstRow = target.closest('.account-page-group-toolbar') && groupTarget?.querySelector('.account-group-items:not([hidden]) [data-drop-account]');
+  if (firstRow) return { element:firstRow, group:firstRow.dataset.accountGroup, referenceId:firstRow.dataset.dropAccount, placement:'before' };
+  return groupTarget ? { element:groupTarget, group:groupTarget.dataset.dropGroup, referenceId:null, placement:'after' } : null;
 }
 
 function clearAccountDropMarkers() {
@@ -438,14 +674,13 @@ function markAccountDropTarget(drop) {
   clearAccountDropMarkers();
   if (!drop) return;
   drop.element.classList.add('account-drop-target');
-  if (drop.referenceId || activeAccountDrag?.type === 'group') drop.element.classList.add(drop.placement === 'after' ? 'account-drop-after' : 'account-drop-before');
+  if (drop.referenceId) drop.element.classList.add(drop.placement === 'after' ? 'account-drop-after' : 'account-drop-before');
 }
 
 function dropAccountDragAt(target, clientY, fallback = null) {
   const drop = accountDropTargetAt(target, clientY) || fallback;
   if (!drop) return;
-  if (activeAccountDrag.type === 'account') moveAccount(activeAccountDrag.id, drop.group, drop.referenceId, drop.placement);
-  else reorderAccountGroup(activeAccountDrag.name, drop.group, drop.placement);
+  moveAccount(activeAccountDrag.id, drop.group, drop.referenceId, drop.placement);
 }
 
 // While dragging with a finger, the handle blocks native scrolling, so scroll the page near the viewport edges.
@@ -458,7 +693,7 @@ function trackTouchAccountDrop() {
 }
 function updateAccountDragAutoScroll(clientY) {
   const edge = 70;
-  const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+  const top = 0;
   const speed = clientY < top + edge ? -Math.ceil((top + edge - clientY) / 5) : clientY > window.innerHeight - edge ? Math.ceil((clientY - (window.innerHeight - edge)) / 5) : 0;
   if (accountDragScrollFrame) cancelAnimationFrame(accountDragScrollFrame);
   accountDragScrollFrame = null;
@@ -480,15 +715,43 @@ function updateTransferDestinationOptions() {
   const source = accountFor(document.getElementById('source-account').value);
   const destinationSelect = document.getElementById('destination-account');
   const previous = destinationSelect.value;
-  const options = state.accounts.filter(account => source && account.currency === source.currency && account.id !== source.id);
+  const editing = state.transactions.find(tx => tx.id === state.editingTransactionId);
+  const options = accountsForEdit(editing).filter(account => source && account.id !== source.id)
+    .sort((a, b) => (b.currency === source.currency) - (a.currency === source.currency));
   destinationSelect.innerHTML = options.length
     ? options.map(account => '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>').join('')
-    : '<option value="">Add another ' + esc(source?.currency || '') + ' account</option>';
+    : '<option value="">Add another account</option>';
   if (options.some(account => account.id === previous)) destinationSelect.value = previous;
-  document.getElementById('transfer-help').textContent = options.length
-    ? 'Only accounts in ' + source.currency + ' are available; cross-currency transfers need an exchange-rate rule first.'
-    : 'Add another ' + (source?.currency || '') + ' account before recording a transfer.';
+  syncReceivedAmount();
 }
+
+// Moving money between currencies needs the amount that arrived; the rate comes from the two amounts.
+function syncReceivedAmount() {
+  const source = accountFor(document.getElementById('source-account').value), destination = accountFor(document.getElementById('destination-account').value);
+  const exchange = Boolean(source && destination && source.currency !== destination.currency);
+  const input = document.getElementById('received-amount'), help = document.getElementById('transfer-help');
+  document.getElementById('received-field').classList.toggle('hidden', !exchange);
+  document.getElementById('received-field').firstChild.textContent = exchange ? 'Amount received in ' + destination.currency : 'Amount received';
+  input.required = exchange && state.entryKind === 'transfer';
+  syncDollarMark(source, destination, exchange);
+  if (!destination) { help.textContent = 'Add another account before recording a transfer.'; return; }
+  if (!exchange) { help.textContent = 'Money moves between your own accounts, so it is not income or spending.'; return; }
+  const sent = Number(document.getElementById('amount').value), received = Number(input.value);
+  const rate = sent > 0 && received > 0 ? exchangeRate(sent, source.currency, received) : null;
+  help.textContent = rate ? 'Rate: ' + rate.toFixed(3) + ' soles per dollar. Add any fee as a separate expense.' : 'Enter the amount above in ' + source.currency + ' and what arrived in ' + destination.currency + '. Buddi works out the rate.';
+}
+// A transfer between soles and dollars can carry a mark, so purchases can be followed later. It changes no amount and no balance.
+const DOLLAR_MARKS = { buy:'Dollar purchase', sell:'Dollar sale' };
+const dollarMark = tx => tx.kind === 'transfer' && Object.values(DOLLAR_MARKS).includes(tx.category) ? tx.category : '';
+function syncDollarMark(source, destination, exchange) {
+  const box = document.getElementById('dollar-mark');
+  document.getElementById('dollar-mark-field').classList.toggle('hidden', !exchange);
+  if (!exchange) return;
+  document.getElementById('dollar-mark-label').textContent = source.currency === 'PEN' ? 'This is a dollar purchase' : 'This is a dollar sale';
+  // Suggested for new transfers. Shared balances and cards are not where dollars are bought.
+  if (!state.dollarMarkSet) box.checked = ![source, destination].some(account => /splitwise|credit|card|tarjeta|\btc\b/i.test(account.name));
+}
+function exchangeRate(sent, currency, received) { return currency === 'PEN' ? sent / received : received / sent; }
 
 function renderGroupOptions() {
   document.getElementById('group-options').innerHTML = state.groups.map(group => '<option value="' + esc(group.name) + '"></option>').join('');
@@ -509,6 +772,8 @@ function openGroup(groupId) {
   renderGroupDetail();
   setView('group');
 }
+// Someone with a record in the group stays in it, so past splits never lose a person.
+const memberInUse = id => state.transactions.some(tx => tx.payerMemberId === id || tx.counterpartyMemberId === id || tx.splits?.some(split => split.group_member_id === id));
 function renderGroupDetail() {
   const group = groupFor(state.openGroupId);
   if (!group) return;
@@ -516,7 +781,10 @@ function renderGroupDetail() {
   const activity = state.transactions.filter(tx => tx.groupId === group.id).sort((a, b) => b.date.localeCompare(a.date));
   const nets = groupNets(group.id);
   document.getElementById('group-detail-name').textContent = group.name;
-  document.getElementById('group-detail-members').textContent = group.members.length ? 'You, ' + group.members.map(member => member.display_name).join(', ') : 'Only you so far';
+  const face = (name, color, tag, attributes) => '<' + tag + ' class="group-face"' + attributes + '><span class="friend-avatar ' + color + '">' + esc(name.charAt(0).toUpperCase()) + '</span><small>' + esc(name) + '</small></' + tag + '>';
+  document.getElementById('group-detail-members').innerHTML = face('You', 'muted', 'span', '') +
+    group.members.map(member => face(member.display_name, memberColor(member.id), 'button', ' type="button" data-face-person="' + esc(member.display_name.trim().toLowerCase()) + '" title="Open ' + esc(member.display_name) + '"')).join('') +
+    '<button type="button" class="group-face group-face-add" id="group-add-person"><span class="friend-avatar" aria-hidden="true">+</span><small>Add</small></button>';
   document.getElementById('group-detail-add').dataset.useGroup = group.name;
   document.getElementById('group-detail-totals').innerHTML = (nets.length ? nets : [{ currency:'', balance:0 }]).map(net =>
     '<article class="shared-stat"><span>' + (Math.abs(net.balance) < 0.005 ? 'Group balance' : net.balance > 0 ? 'The group owes you' : 'You owe the group') + (net.currency ? ' · ' + esc(net.currency) : '') + '</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : money(Math.abs(net.balance), net.currency)) + '</strong><small>Net of every person in the group</small></article>'
@@ -525,7 +793,7 @@ function renderGroupDetail() {
     .sort((a, b) => (b.lines.length ? 1 : 0) - (a.lines.length ? 1 : 0) || a.member.display_name.localeCompare(b.member.display_name));
   document.getElementById('group-detail-people').innerHTML = personRows.map(({ member, lines }) => {
     const initial = esc(member.display_name.charAt(0).toUpperCase());
-    if (!lines.length) return '<div class="friend-row group-person"><span class="friend-avatar muted">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="group-person-lines"><span class="group-person-line"><strong class="settled-label">Settled up</strong></span></span></div>';
+    if (!lines.length) return '<div class="friend-row group-person"><span class="friend-avatar muted">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="group-person-lines"><span class="group-person-line"><strong class="settled-label">Settled up</strong>' + (memberInUse(member.id) ? '' : '<button type="button" class="subtle-button" data-remove-member="' + esc(member.id) + '" aria-label="Remove ' + esc(member.display_name) + ' from this group">Remove</button>') + '</span></span></div>';
     const summary = lines.every(line => line.balance > 0) ? 'Owes you' : lines.every(line => line.balance < 0) ? 'You owe' : 'Mixed balances';
     return '<div class="friend-row group-person"><span class="friend-avatar ' + memberColor(member.id) + '">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>' + summary + ' · ' + lines.map(line => esc(line.currency)).join(' · ') + '</small></span><span class="group-person-lines">' + lines.map(line => {
       const balance = Number(line.balance || 0);
@@ -533,7 +801,7 @@ function renderGroupDetail() {
       return '<span class="group-person-line"><strong class="' + (balance > 0 ? 'positive' : 'negative') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), line.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(line.memberId) + '" data-settle-currency="' + esc(line.currency) + '" aria-label="Record a ' + esc(line.currency) + ' payment ' + (balance > 0 ? 'from ' : 'to ') + esc(member.display_name) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(line.currency) + ' account to record this payment"') + '>Record payment</button></span>';
     }).join('') + '</span></div>';
   }).join('')
-    || '<div class="empty-state">Add people when you split an expense in this group.</div>';
+    || '<div class="empty-state">Nobody else yet. Tap the + under the group name to add people.</div>';
   document.getElementById('group-detail-count').textContent = activity.length + ' ' + (activity.length === 1 ? 'record' : 'records') + ': expenses, payments and adjustments in this group.';
   document.getElementById('group-detail-activity').innerHTML = activity.length ? activity.map(rowMarkup).join('') : '<div class="empty-state">No activity in this group yet.</div>';
 }
@@ -545,7 +813,7 @@ function renderGroups() {
     return;
   }
   list.innerHTML = '<div class="group-list">' + state.groups.map(group =>
-    '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><span class="group-icon">⌂</span><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + groupNetLabel(group.id) + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
+    '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><button type="button" class="group-icon icon-edit" data-icon-group="' + esc(group.id) + '" title="Change icon" aria-label="Change the icon of ' + esc(group.name) + '">' + icon(groupIconOf(group)) + '</button><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + groupNetLabel(group.id) + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
   ).join('') + '</div>';
 }
 function rowMarkup(tx) {
@@ -553,7 +821,6 @@ function rowMarkup(tx) {
   const settlement = tx.kind === 'settlement_received' || tx.kind === 'settlement_paid';
   const transfer = tx.kind === 'transfer';
   const adjustment = tx.kind === 'balance_adjustment' || tx.kind === 'shared_balance_adjustment';
-  const category = categories.find(item => item.name === tx.category);
   const detail = tx.status === 'draft'
     ? 'Needs your share and split · ' + esc(tx.groupName || 'Imported shared balance') + ' · ' + dateLabel(tx.date)
     : tx.kind === 'shared_receivable'
@@ -563,23 +830,24 @@ function rowMarkup(tx) {
     : settlement
     ? esc(tx.groupName || 'Shared') + ' · ' + esc(tx.account || 'Personal account') + ' · ' + dateLabel(tx.date)
     : transfer
-    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + ' · ' + dateLabel(tx.date)
+    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + (tx.currency !== tx.destinationCurrency ? ' · received ' + money(tx.destinationAmount, tx.destinationCurrency) + ' at ' + exchangeRate(tx.amount, tx.currency, tx.destinationAmount).toFixed(3) : '') + ' · ' + dateLabel(tx.date)
     : shared
     ? 'Total ' + money(tx.amount, tx.currency) + ' · ' + esc(tx.groupName || 'Shared') + ' · ' + esc(tx.account ? 'from ' + tx.account : 'no personal account movement') + ' · paid by ' + esc(tx.payerName) + ' · ' + dateLabel(tx.date)
     : esc(tx.account || 'Personal') + ' · ' + dateLabel(tx.date);
   const incoming = tx.kind === 'settlement_received';
   const positive = incoming || tx.kind === 'income' || tx.kind === 'expense_refund' || (adjustment && tx.adjustmentDirection === 'increase');
-  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Repayment received' : 'Repayment sent') : transfer ? 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? 'Balance adjustment' : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Personal';
+  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? dollarMark(tx) || 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Personal';
   const sign = transfer || tx.status === 'draft' ? '' : positive ? '+' : '−';
+  const title = esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
   const editable = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'settlement_received', 'settlement_paid', 'shared_receivable', 'expense_refund'].includes(tx.kind);
-  return '<div class="transaction-row"><div class="transaction-icon ' + (shared || settlement || transfer ? 'icon-split' : 'icon-food') + '">' + (category?.icon || (settlement || transfer ? '↔' : adjustment ? '±' : '•')) + '</div><div class="transaction-info"><strong>' + esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '') + '</strong><small>' + esc(settlement || transfer ? label : tx.category || label) + ' · ' + detail + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + label + '</small>' + (editable ? '<button type="button" class="transaction-edit" data-edit-transaction="' + esc(tx.id) + '">Edit</button>' : '') + '</div></div>';
+  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + esc(settlement || transfer ? label : tx.category || label) + ' · ' + detail + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + label + '</small>' + '</div></div>';
 }
 
 function clearReceiptSelection() {
   if (state.receiptPreviewUrl) URL.revokeObjectURL(state.receiptPreviewUrl);
   state.receiptPreviewUrl = null;
   state.pendingReceipt = null;
-  document.getElementById('receipt-file').value = '';
+  document.getElementById('receipt-file').value = document.getElementById('receipt-camera').value = '';
   document.getElementById('receipt-preview').classList.add('hidden');
   document.getElementById('receipt-preview-image').removeAttribute('src');
   document.getElementById('receipt-ai-status').textContent = '';
@@ -649,13 +917,16 @@ async function readReceiptWithAi() {
 async function attachReceipt(transactionId) {
   const file = state.pendingReceipt;
   if (!file) return;
-  const extension = { 'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp' }[file.type];
-  if (!extension) throw new Error('Choose a JPEG, PNG, or WebP receipt photo.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG, or WebP receipt photo.');
+  // Phone photos weigh several MB. A smaller copy reads just as well; the original is kept only if it is lighter.
+  let photo = file;
+  try { const compact = await compactReceiptImage(file); if (compact.size < file.size) photo = compact; } catch {}
+  const extension = { 'image/jpeg':'jpg', 'image/png':'png', 'image/webp':'webp' }[photo.type];
   const path = state.user.id + '/' + transactionId + '/' + crypto.randomUUID() + '.' + extension;
   const bucket = db.storage.from('buddi-receipts');
-  const uploaded = await bucket.upload(path, file, { contentType:file.type, cacheControl:'3600', upsert:false });
+  const uploaded = await bucket.upload(path, photo, { contentType:photo.type, cacheControl:'3600', upsert:false });
   if (uploaded.error) throw uploaded.error;
-  const attached = await db.from('attachments').insert({ transaction_id:transactionId, storage_path:path, mime_type:file.type });
+  const attached = await db.from('attachments').insert({ transaction_id:transactionId, storage_path:path, mime_type:photo.type });
   if (attached.error) {
     await bucket.remove([path]);
     throw attached.error;
@@ -663,6 +934,21 @@ async function attachReceipt(transactionId) {
   return path;
 }
 
+// Deletes every receipt photo and its link. The transactions are never touched.
+async function deleteReceiptPhotos() {
+  let deleted = 0;
+  while (true) {
+    const page = await db.from('attachments').select('id, storage_path').order('id').limit(100);
+    if (page.error) throw page.error;
+    if (!page.data.length) return deleted;
+    const files = await db.storage.from('buddi-receipts').remove(page.data.map(row => row.storage_path));
+    if (files.error) throw files.error;
+    const rows = await db.from('attachments').delete().in('id', page.data.map(row => row.id)).select('id');
+    if (rows.error) throw rows.error;
+    if (!rows.data.length) throw new Error('The photo list did not change.');
+    deleted += rows.data.length;
+  }
+}
 async function removeReceiptPath(path) {
   if (path) await db.storage.from('buddi-receipts').remove([path]);
 }
@@ -679,10 +965,13 @@ async function openPrivateReceipt(path) {
     showToast(error.message || 'Could not open this receipt.');
   }
 }
+// Search ignores accents, so "peluqueria" finds "Peluquería".
+const searchable = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function filteredTransactions() {
-  const search = document.getElementById('transaction-search').value.trim().toLowerCase();
+  const search = searchable(document.getElementById('transaction-search').value.trim());
   const type = document.getElementById('filter-type').value;
   const currency = document.getElementById('filter-currency').value;
+  const accountId = document.getElementById('filter-account').value || 'all';
   const start = document.getElementById('filter-start-date').value;
   const end = document.getElementById('filter-end-date').value;
   const status = document.getElementById('transaction-filter-status');
@@ -694,8 +983,8 @@ function filteredTransactions() {
   status.classList.remove('filter-error');
   const matches = state.transactions.filter(tx => {
     const kindMatch = type === 'all' || (type === 'settlement' ? tx.kind.startsWith('settlement_') : tx.kind === type);
-    const searchText = [tx.title, tx.category, tx.account, tx.sourceAccount, tx.destinationAccount, tx.groupName, tx.payerName].join(' ').toLowerCase();
-    return kindMatch && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchText.includes(search));
+    const searchText = [tx.title, tx.category, tx.account, tx.sourceAccount, tx.destinationAccount, tx.groupName, tx.payerName, tx.counterpartyName, ...tx.friends].join(' ');
+    return kindMatch && (accountId === 'all' || tx.accountId === accountId || tx.sourceAccountId === accountId || tx.destinationAccountId === accountId) && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchable(searchText).includes(search));
   });
   status.textContent = matches.length === state.transactions.length
     ? matches.length + ' transactions'
@@ -703,12 +992,28 @@ function filteredTransactions() {
   return matches;
 }
 
+// A long history is drawn in parts so the page stays quick on a phone. Totals and the CSV always use every row.
+const TRANSACTIONS_PAGE = 100;
+let transactionsShown = TRANSACTIONS_PAGE;
+function refilterTransactions() { transactionsShown = TRANSACTIONS_PAGE; renderTransactions(); }
+const txFiltersActive = () => Boolean(document.getElementById('transaction-search').value.trim() || ['filter-type', 'filter-currency', 'filter-account'].some(id => document.getElementById(id).value !== 'all') || document.getElementById('filter-start-date').value || document.getElementById('filter-end-date').value);
+// Search results cross months, so they are grouped by day with the year.
+function resultsMarkup(rows) {
+  let day = '';
+  return rows.map(tx => {
+    const heading = tx.date === day ? '' : '<h3 class="tx-result-day">' + new Date(tx.date + 'T12:00:00').toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' }) + '</h3>';
+    day = tx.date;
+    return heading + rowMarkup(tx);
+  }).join('');
+}
 function renderTransactions() {
   const empty = '<div class="empty-state">No transactions yet. Add one to start your personal ledger.</div>';
   document.getElementById('recent-transactions').innerHTML = state.transactions.length ? state.transactions.slice(0, 7).map(rowMarkup).join('') : empty;
   const matches = filteredTransactions();
-  const hasFilters = document.getElementById('transaction-search').value || document.getElementById('filter-type').value !== 'all' || document.getElementById('filter-currency').value !== 'all' || document.getElementById('filter-start-date').value || document.getElementById('filter-end-date').value;
-  document.getElementById('all-transactions').innerHTML = matches.length ? matches.map(rowMarkup).join('') : hasFilters ? '<div class="empty-state">No transactions match these filters.</div>' : empty;
+  const hasFilters = txFiltersActive();
+  document.getElementById('transaction-results').classList.toggle('hidden', !hasFilters);
+  document.getElementById('transaction-board').classList.toggle('hidden', hasFilters);
+  document.getElementById('all-transactions').innerHTML = !hasFilters ? '' : matches.length ? resultsMarkup(matches.slice(0, transactionsShown)) + (matches.length > transactionsShown ? '<div class="show-more-row"><button type="button" class="secondary-button" data-more-transactions>Show more (' + (matches.length - transactionsShown) + ')</button></div>' : '') : '<div class="empty-state">No transactions match.</div>';
 }
 
 function csvCell(value) {
@@ -717,21 +1022,22 @@ function csvCell(value) {
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-function exportTransactionsCsv() {
-  const rows = filteredTransactions();
+function exportTransactionsCsv(rows) {
   if (!rows.length) { showToast('There are no matching transactions to export.'); return; }
   const labels = { personal_expense:'Personal expense', income:'Income', expense_refund:'Purchase refund', shared:'Shared expense', shared_receivable:'Shared balance', shared_balance_adjustment:'Shared balance adjustment', transfer:'Transfer', balance_adjustment:'Balance adjustment', settlement_received:'Repayment received', settlement_paid:'Repayment sent' };
-  const header = ['Date', 'Type', 'Description', 'Category', 'Total amount', 'Currency', 'Account', 'From account', 'To account', 'Group', 'Paid by', 'Your share'];
+  const header = ['Date', 'Type', 'Description', 'Category', 'Total amount', 'Currency', 'Account', 'From account', 'To account', 'Group', 'Paid by', 'Your share', 'Received amount', 'Received currency', 'USD value', 'With'];
   const lines = [header, ...rows.map(tx => [
     tx.date, labels[tx.kind] || tx.kind, tx.title, tx.category,
     Number(tx.amount).toFixed(2), tx.currency, tx.account, tx.sourceAccount, tx.destinationAccount,
-    tx.groupName, tx.kind === 'shared' ? tx.payerName : '', tx.kind === 'shared' ? Number(tx.mine).toFixed(2) : ''
+    tx.groupName, tx.kind === 'shared' ? tx.payerName : '', tx.kind === 'shared' ? Number(tx.mine).toFixed(2) : '',
+    tx.kind === 'transfer' ? Number(tx.destinationAmount).toFixed(2) : '', tx.kind === 'transfer' ? tx.destinationCurrency : '',
+    tx.usdAmount === null ? '' : Number(tx.usdAmount).toFixed(2), [...tx.friends, tx.counterpartyName].filter(Boolean).join('; ')
   ])].map(row => row.map(csvCell).join(','));
   const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'buddi-transactions-' + new Date().toISOString().slice(0, 10) + '.csv';
+  link.download = 'buddi-transactions-' + localToday() + '.csv';
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -1241,6 +1547,7 @@ function renderHistoryPreview(preview, fileName) {
 }
 
 async function previewHistoryFile(file) {
+  await commitDelete(); // the comparison reads the saved records
   document.getElementById('history-preview-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   document.getElementById('history-preview-filename').textContent = file.name;
@@ -1421,7 +1728,7 @@ async function importHistoryPreview() {
     const transactionIds = new Map();
     let importedSharedGroup = null;
     const sharedMember = async name => {
-      if (!importedSharedGroup) importedSharedGroup = await findOrCreateGroup(importProfile.sharedGroupName, []);
+      if (!importedSharedGroup) importedSharedGroup = await ensureDirectGroup();
       return upsertMember(importedSharedGroup.id, name);
     };
     for (const item of approved) {
@@ -1544,21 +1851,24 @@ function closeHistoryPreview() {
 }
 function personalSpend(tx) { return tx.status === 'draft' ? 0 : tx.kind === 'shared' ? tx.mine : tx.kind === 'personal_expense' ? tx.amount : tx.kind === 'expense_refund' ? -tx.amount : 0; }
 
+// The main currency always goes first.
+const mainFirst = (a, b) => (b === state.mainCurrency) - (a === state.mainCurrency) || a.localeCompare(b);
 function formatCurrencyTotals(rows, fallbackCurrency = 'USD') {
   const totals = new Map();
   for (const row of rows) totals.set(row.currency, (totals.get(row.currency) || 0) + row.amount);
-  return totals.size ? [...totals].map(([currency, amount]) => money(amount, currency)).join(' · ') : money(0, fallbackCurrency);
+  return totals.size ? [...totals].sort((a, b) => mainFirst(a[0], b[0])).map(([currency, amount]) => money(amount, currency)).join(' · ') : money(0, fallbackCurrency);
 }
 
 function setCurrencyTotal(elementId, value) {
   const element = document.getElementById(elementId);
-  element.textContent = value;
+  // Each amount stays on one line, minus sign included.
+  element.innerHTML = value.split(' · ').map(part => '<span class="one-amount">' + esc(part) + '</span>').join(' · ');
   element.classList.toggle('multi-currency', value.includes(' · '));
 }
 
 function renderSummary() {
   const monthly = state.transactions.filter(tx => monthKey(tx.date) === currentMonth);
-  const currency = state.accounts[0]?.currency || 'USD';
+  const currency = state.mainCurrency;
   const balances = state.accounts.map(account => ({ currency:account.currency, amount:accountBalance(account) }));
   const spendingTotals = new Map();
   for (const tx of monthly) spendingTotals.set(tx.currency, (spendingTotals.get(tx.currency) || 0) + personalSpend(tx));
@@ -1572,11 +1882,18 @@ function renderSummary() {
   document.getElementById('spend-caption').textContent = spentText;
   document.getElementById('spend-period').textContent = new Date().toLocaleDateString('en-US', { month:'long', year:'numeric' });
   setCurrencyTotal('owed-total', formatCurrencyTotals(owedRows, currency));
-  document.getElementById('owed-caption').textContent = owedRows.length + ' people owe you';
+  const peopleCount = rows => new Set(rows.map(friend => friend.memberId)).size;
+  const owingPeople = peopleCount(state.friends.filter(friend => friend.balance > 0));
+  // With nothing to collect, the card shows what the owner owes, so a debt never looks like zero.
+  const duePeople = peopleCount(state.friends.filter(friend => friend.balance < 0)), onlyDue = !owingPeople && duePeople > 0, dueText = formatCurrencyTotals(dueRows, currency);
+  document.getElementById('owed-title').textContent = onlyDue ? 'You owe friends' : 'Friends owe you';
+  if (onlyDue) setCurrencyTotal('owed-total', dueText);
+  document.getElementById('owed-caption').textContent = onlyDue ? 'To ' + duePeople + (duePeople === 1 ? ' person' : ' people') : owingPeople ? owingPeople + (owingPeople === 1 ? ' person owes you' : ' people owe you') + (duePeople ? ' · you owe ' + dueText : '') : 'No outstanding group balances';
   setCurrencyTotal('shared-owed', formatCurrencyTotals(owedRows, currency));
   setCurrencyTotal('shared-due', formatCurrencyTotals(dueRows, currency));
-  document.getElementById('shared-owed-count').textContent = state.friends.filter(friend => friend.balance > 0).length + ' people';
-  document.getElementById('shared-due-count').textContent = state.friends.filter(friend => friend.balance < 0).length + ' people';
+  document.getElementById('shared-owed-count').textContent = owingPeople + (owingPeople === 1 ? ' person' : ' people');
+  const owedPeople = peopleCount(state.friends.filter(friend => friend.balance < 0));
+  document.getElementById('shared-due-count').textContent = owedPeople + (owedPeople === 1 ? ' person' : ' people');
   setCurrencyTotal('settled-total', formatCurrencyTotals(repayments, currency));
   document.getElementById('settled-caption').textContent = repayments.length + ' repayments this month';
   document.getElementById('spend-progress-bar').style.width = '0%';
@@ -1610,12 +1927,6 @@ function renderLegend() {
     '<div class="legend-row"><span class="legend-dot" style="background:' + category.color + '"></span>' + esc(category.name) + '<strong>' + Math.round(totals.get(category.name) / total * 100) + '%</strong></div>'
   ).join('');
 }
-function renderActivities() {
-  const entries = state.transactions.filter(tx => tx.kind === 'shared').slice(0, 3);
-  document.getElementById('shared-activity').innerHTML = entries.length ? entries.map((tx, index) =>
-    '<div class="activity-item"><span class="activity-avatar ' + ['coral', 'lavender', 'yellow'][index] + '">' + esc(tx.payerName.charAt(0).toUpperCase()) + '</span><div class="activity-copy"><strong>' + esc(tx.payerName) + '</strong> recorded ' + esc(tx.title) + '<small>' + esc(tx.groupName) + ' · ' + dateLabel(tx.date) + '</small></div></div>'
-  ).join('') : '<div class="empty-state">Shared expenses will show here after you record one.</div>';
-}
 function renderFriends() {
   const list = document.getElementById('friend-list');
   list.innerHTML = state.friends.length ? state.friends.map(friend => {
@@ -1636,51 +1947,265 @@ function renderFriends() {
     '<div class="friend-group-net" data-open-group="' + esc(net.groupId) + '" role="button" tabindex="0"><span>' + esc(net.name) + ' · ' + esc(net.currency) + ' · net</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : (net.balance > 0 ? 'Owed to you ' : 'You owe ') + money(Math.abs(net.balance), net.currency)) + '</strong></div>'
   ).join('');
   if (netRows) list.insertAdjacentHTML('afterbegin', netRows);
-  document.getElementById('shared-count').textContent = state.friends.filter(friend => friend.balance > 0).length;
+  document.getElementById('shared-count').textContent = new Set(state.friends.filter(friend => friend.balance > 0).map(friend => friend.memberId)).size;
 }
-function renderBudgets() {
-  const month = currentMonth;
-  if (!state.budgets.length) {
-    document.getElementById('budget-grid').innerHTML = '<div class="empty-state">No budgets yet. Set a monthly limit for a category to track your spending.</div>';
-    return;
+// Budgets are stored as monthly amounts. The year is always the sum of its twelve months.
+// month_amounts holds calendar months with a different amount, such as a payment due every January.
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const roundCents = value => Math.round(value * 100) / 100;
+const specialMonths = budget => Object.entries(budget.month_amounts || {}).map(([month, amount]) => [Number(month), Number(amount)]).sort((a, b) => a[0] - b[0]);
+const budgetForMonth = (budget, month) => { const special = budget.month_amounts?.[month]; return Number(special ?? budget.monthly_limit); };
+const yearlyBudget = budget => roundCents(MONTH_NAMES.reduce((sum, name, index) => sum + budgetForMonth(budget, index + 1), 0));
+// A budget with no usual amount only covers specific payments, so it never counts as everyday money.
+const isEverydayBudget = budget => Number(budget.monthly_limit) > 0;
+const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Interest', 'Other income'];
+const budgetKind = budget => budget.kind === 'income' ? 'income' : 'expense';
+// A year uses its own budget, or the latest one made before it. Making the one for next year leaves this year as it is.
+const thisYear = () => new Date().getFullYear();
+const viewedYear = () => Number(budgetRange().start.slice(0, 4));
+const budgetStart = budget => Number(budget.from_year || 0);
+const planStart = year => state.budgets.map(budgetStart).filter(start => start <= year).reduce((latest, start) => Math.max(latest, start), 0);
+const budgetsOf = year => { const start = planStart(year); return state.budgets.filter(budget => budgetStart(budget) === start); };
+const spendingBudgets = (year = thisYear()) => budgetsOf(year).filter(budget => budgetKind(budget) === 'expense');
+const incomeBudgets = (year = thisYear()) => budgetsOf(year).filter(budget => budgetKind(budget) === 'income');
+const budgetAmount = (budget, unit, range) => unit === 'year' ? yearlyBudget(budget) : budgetForMonth(budget, Number(range.start.slice(5, 7)));
+// Only real income counts: loans, repayments, transfers and balance adjustments have other kinds.
+function personalIncome(tx) { return tx.kind === 'income' && tx.status !== 'draft' ? tx.amount : 0; }
+// With one total in the main currency, budgets and what was spent are added up at the rate in Settings. Only for showing: what is saved stays in its currency.
+// features.js gives the rate. Without one, each currency is kept apart.
+let viewRate = () => null;
+function intoCurrency(target) {
+  const rate = viewRate();
+  return (amount, from) => from === target ? amount : rate ? (target === 'USD' ? amount / rate : amount * rate) : null;
+}
+// One plan per category. Groceries in dollars and Groceries in soles are one plan with two sources.
+function budgetPlans(kind, currency, year = thisYear()) {
+  const convert = intoCurrency(currency), plans = new Map();
+  for (const budget of kind === 'income' ? incomeBudgets(year) : spendingBudgets(year)) {
+    if (convert(1, budget.currency) !== null) plans.set(budget.category, (plans.get(budget.category) || []).concat(budget));
   }
-  document.getElementById('budget-grid').innerHTML = state.budgets.map(budget => {
-    const spent = state.transactions.filter(tx => monthKey(tx.date) === month && tx.currency === budget.currency && tx.category === budget.category).reduce((total, tx) => total + personalSpend(tx), 0);
-    const limit = Number(budget.monthly_limit);
-    const percent = limit > 0 ? Math.round(spent / limit * 100) : 0;
-    const width = Math.min(100, percent);
-    const remaining = limit - spent;
-    const category = categories.find(item => item.name === budget.category);
-    return '<article class="budget-card ' + (remaining < 0 ? 'over-budget' : '') + '"><div class="budget-top"><span class="budget-category"><i style="background:' + (category?.color || '#D4F038') + '"></i><strong>' + esc(budget.category) + '</strong></span><span class="budget-actions"><button type="button" data-edit-budget="' + esc(budget.id) + '">Edit</button><button type="button" data-delete-budget="' + esc(budget.id) + '">Delete</button></span></div><div class="budget-amount">' + money(spent, budget.currency) + ' <small>of ' + money(limit, budget.currency) + '</small></div><div class="budget-bar" role="progressbar" aria-label="' + esc(budget.category) + ' budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, percent) + '"><span style="width:' + width + '%"></span></div><div class="budget-caption"><span>' + (remaining >= 0 ? money(remaining, budget.currency) + ' left' : money(Math.abs(remaining), budget.currency) + ' over') + '</span><small>' + percent + '% · ' + new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month:'long', year:'numeric' }) + '</small></div></article>';
-  }).join('');
+  return [...plans].map(([category, sources]) => {
+    if (sources.length === 1 && sources[0].currency === currency) return { ...sources[0], sources };
+    const sum = pick => sources.reduce((total, budget) => total + convert(pick(budget), budget.currency), 0);
+    const months = [...new Set(sources.flatMap(budget => Object.keys(budget.month_amounts || {})))];
+    return { kind, category, currency, sources, monthly_limit:sum(budget => Number(budget.monthly_limit)), month_amounts:Object.fromEntries(months.map(month => [month, sum(budget => budgetForMonth(budget, month))])) };
+  });
 }
-function renderAll() { renderAccounts(); renderTransactions(); renderLegend(); renderActivities(); renderFriends(); renderBudgets(); renderGroupOptions(); renderGroups(); renderGroupDetail(); renderSummary(); }
+const budgetActual = (tx, kind) => kind === 'income' ? personalIncome(tx) : personalSpend(tx);
+const isoDay = date => date.toLocaleDateString('en-CA');
+
+function budgetRange() {
+  const { unit } = state.budgetPeriod;
+  const anchor = new Date((state.budgetPeriod.anchor || isoDay(new Date())) + 'T12:00:00');
+  const year = anchor.getFullYear(), month = anchor.getMonth();
+  if (unit === 'year') return { start:year + '-01-01', end:year + '-12-31', label:String(year) };
+  return { start:isoDay(new Date(year, month, 1, 12)), end:isoDay(new Date(year, month + 1, 0, 12)), label:anchor.toLocaleDateString('en-US', { month:'long', year:'numeric' }) };
+}
+
+function moveBudgetPeriod(step) {
+  const { unit } = state.budgetPeriod;
+  const anchor = new Date((state.budgetPeriod.anchor || isoDay(new Date())) + 'T12:00:00');
+  anchor.setDate(1);
+  anchor.setMonth(anchor.getMonth() + step * (unit === 'year' ? 12 : 1));
+  state.budgetPeriod.anchor = isoDay(anchor);
+  renderBudgets();
+}
+
+function budgetCategoryTotals(kind, currency, range) {
+  const totals = new Map(), convert = intoCurrency(currency);
+  for (const tx of state.transactions) {
+    if (tx.date < range.start || tx.date > range.end) continue;
+    const amount = convert(budgetActual(tx, kind), tx.currency);
+    if (amount) totals.set(tx.category || 'Uncategorized', (totals.get(tx.category || 'Uncategorized') || 0) + amount);
+  }
+  return totals;
+}
+
+const specialMonthsText = budget => specialMonths(budget).map(([month, amount]) => MONTH_NAMES[month - 1].slice(0, 3) + ' ' + money(amount, budget.currency)).join(', ');
+
+function budgetRow(budget, actual, total, unit, range) {
+  const income = budgetKind(budget) === 'income';
+  const plan = budgetAmount(budget, unit, range);
+  const percent = plan > 0 ? Math.round(actual / plan * 100) : null;
+  const width = percent === null ? (actual > 0 && !income ? 100 : 0) : Math.min(100, Math.max(0, percent));
+  const left = roundCents(plan - actual);
+  const over = !income && left < 0;
+  const special = specialMonthsText(budget);
+  const saved = budget.sources, several = saved.length > 1, converted = !several && saved[0].currency !== budget.currency;
+  const original = source => isEverydayBudget(source) ? money(source.monthly_limit, source.currency) + ' per month' : specialMonthsText(source);
+  const base = several ? '' : [converted ? 'Saved as ' + original(saved[0]) : unit === 'month' || !isEverydayBudget(budget) ? '' : money(budget.monthly_limit, budget.currency) + ' per month', special].filter(Boolean).join(' · ');
+  const status = plan === 0 && !actual ? 'Nothing planned this ' + unit : income ? (left > 0 ? money(left, budget.currency) + ' to go' : left < 0 ? money(-left, budget.currency) + ' above plan' : 'Plan reached') : money(Math.abs(left), budget.currency) + (over ? ' over' : ' left');
+  const share = total > 0 && actual > 0 ? Math.round(actual / total * 100) + '% of ' + (income ? 'income' : 'spending') : '';
+  // A category with a budget in each currency has two amounts to edit.
+  return (several ? '<div class="budget-row ' : '<button type="button" class="budget-row ') + (income ? 'income-budget' : over ? 'over-budget' : '') + (several ? '">' : '" data-edit-budget="' + esc(saved[0].id) + '">') +
+    '<span class="budget-row-top"><strong class="with-icon">' + icon(categoryIcon(budget.category)) + esc(budget.category) + '</strong><span><b>' + money(actual, budget.currency) + '</b> of ' + money(plan, budget.currency) + '</span></span>' +
+    '<span class="budget-row-bar"><span class="budget-bar"><span style="width:' + width + '%"></span></span><em>' + (percent === null ? '–' : percent + '%') + '</em></span>' +
+    '<span class="budget-row-note"><span>' + status + '</span><span>' + share + '</span></span>' +
+    (base ? '<span class="budget-base">' + base + '</span>' : '') +
+    (several ? '<span class="budget-sources">' + saved.map(source => '<button type="button" class="text-link" data-edit-budget="' + esc(source.id) + '" aria-label="Edit ' + esc(source.category + ', ' + original(source)) + '">' + original(source) + '</button>').join('') + '</span></div>' : '</button>');
+}
+
+function budgetSection(kind, currency, range, unit) {
+  const income = kind === 'income';
+  const totals = budgetCategoryTotals(kind, currency, range);
+  const total = [...totals.values()].reduce((sum, amount) => sum + amount, 0);
+  const budgets = budgetPlans(kind, currency, viewedYear())
+    .sort((a, b) => Number(b.monthly_limit) - Number(a.monthly_limit) || a.category.localeCompare(b.category));
+  const planned = new Set(budgets.map(budget => budget.category));
+  const rest = [...totals].filter(([name, amount]) => !planned.has(name) && Math.abs(amount) >= 0.005).sort((a, b) => b[1] - a[1]);
+  const plan = budgets.reduce((sum, budget) => sum + budgetAmount(budget, unit, range), 0);
+  const cards = budgets.length ? '<div class="budget-list">' + budgets.map(budget => budgetRow(budget, totals.get(budget.category) || 0, total, unit, range)).join('') + '</div>'
+    : '<div class="empty-state">' + (income ? 'No income plan in ' + esc(currency) + ' yet. Set how much you expect from each source every month.' : 'No spending budgets in ' + esc(currency) + ' yet. Set a monthly limit for a category to track it.') + '</div>';
+  const others = rest.length ? '<div class="budget-rest"><h3>Without a budget</h3>' + rest.map(([name, amount]) =>
+    '<div class="budget-rest-row"><span class="with-icon">' + icon(categoryIcon(name)) + esc(name) + '</span><small>' + (total > 0 && amount > 0 ? Math.round(amount / total * 100) + '%' : '') + '</small><b>' + money(amount, currency) + '</b>' +
+    (name === 'Uncategorized' ? '<i></i>' : '<button type="button" data-plan-kind="' + kind + '" data-plan-category="' + esc(name) + '" aria-label="Set a monthly budget for ' + esc(name) + '">Set budget</button>') + '</div>').join('') + '</div>' : '';
+  return { total, plan, html:'<section class="budget-section"><div class="budget-section-head"><div><h2>' + (income ? 'Income by source' : 'Spending by category') + '</h2><p>' + (income ? 'What you expected and what came in.' : 'Your own spending and your share of shared expenses.') + '</p></div><button type="button" class="budget-add" data-add-budget="' + kind + '">＋ ' + (income ? 'Income' : 'Spending') + '</button></div>' + cards + others + '</section>' };
+}
+
+/* ---------- Next year's budget ---------- */
+// It starts as a copy of the one before it. Until it is made, this year's amounts continue.
+function renderBudgetYear() {
+  const box = document.getElementById('budget-year'), year = viewedYear(), own = year > thisYear() && planStart(year) === year, before = year - 1;
+  box.classList.toggle('hidden', year <= thisYear() || !state.budgets.length);
+  if (box.classList.contains('hidden')) { box.innerHTML = ''; return; }
+  box.innerHTML = own
+    ? '<div><b>This is your ' + year + ' budget</b><small>What you change here does not touch ' + before + '.</small></div><div class="budget-year-actions"><button type="button" class="text-link" data-budget-year="drop">Delete it</button><button type="button" class="secondary-button" data-budget-year="edit">Edit amounts</button></div>'
+    : '<div><b>You have no ' + year + ' budget yet</b><small>These are your ' + before + ' amounts, which continue until you make one. Changing them here changes ' + before + ' too.</small></div><div class="budget-year-actions"><button type="button" class="primary-button" data-budget-year="copy">Copy ' + before + ' to start</button></div>';
+}
+function showBudgetYear(year) {
+  state.budgetPeriod = { unit:'year', anchor:year + '-01-01' };
+  setView('budgets');
+  renderBudgets();
+}
+async function copyBudgetYear(year) {
+  if (planStart(year) === year) return;
+  const rows = budgetsOf(year).map(({ kind, category, currency, monthly_limit, month_amounts }) => ({ kind, category, currency, monthly_limit, month_amounts, from_year:year }));
+  const result = await db.from('budgets').insert(rows).select();
+  if (result.error) { showToast('Could not make the ' + year + ' budget: ' + result.error.message); return; }
+  state.budgets = state.budgets.concat(result.data);
+  renderBudgets(); renderSummary();
+  showToast('Your ' + year + ' budget is ready. Change the amounts you need.');
+}
+async function dropBudgetYear(year) {
+  if (!window.confirm('Delete your ' + year + ' budget? Your ' + (year - 1) + ' amounts will continue instead.')) return;
+  const result = await db.from('budgets').delete().eq('from_year', year);
+  if (result.error) { showToast('Could not delete it: ' + result.error.message); return; }
+  state.budgets = state.budgets.filter(budget => budgetStart(budget) !== year);
+  renderBudgets(); renderSummary();
+  showToast('Your ' + year + ' budget was deleted.');
+}
+
+function renderBudgets() {
+  const { unit } = state.budgetPeriod;
+  const range = budgetRange();
+  const currencies = [...new Set([...state.accounts.map(account => account.currency), ...state.budgets.map(budget => budget.currency)])].sort();
+  if (!currencies.length) currencies.push('USD');
+  if (!currencies.includes(state.budgetCurrency)) state.budgetCurrency = [state.mainCurrency, state.budgets[0]?.currency].find(currency => currencies.includes(currency)) || currencies[0];
+  const currency = state.budgetCurrency;
+  const select = document.getElementById('budget-view-currency');
+  select.innerHTML = currencies.map(item => '<option value="' + esc(item) + '">' + esc(item) + '</option>').join('');
+  select.value = currency;
+  document.getElementById('budget-period-label').textContent = range.label;
+  document.querySelectorAll('[data-budget-unit]').forEach(button => { const active = button.dataset.budgetUnit === unit; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+  document.getElementById('budget-period-note').textContent = unit === 'year' ? 'Yearly amounts add up your twelve monthly budgets, including months with a different amount.' : 'Your monthly budget is the base. The year adds up its months.';
+  const income = budgetSection('income', currency, range, unit);
+  const spending = budgetSection('expense', currency, range, unit);
+  const signed = value => (value < -0.004 ? '−' : '') + money(Math.abs(value), currency);
+  const stat = (label, actual, plan) => '<article class="shared-stat"><span>' + label + '</span><strong>' + signed(actual) + '</strong><small>' + signed(plan) + ' planned</small></article>';
+  document.getElementById('budget-summary').innerHTML = stat('Income', income.total, income.plan) + stat('Spending', spending.total, spending.plan) + stat('Income minus spending', income.total - spending.total, income.plan - spending.plan);
+  renderBudgetYear();
+  document.getElementById('budget-grid').innerHTML = '<div class="budget-columns">' + income.html + spending.html + '</div>';
+}
+function renderAll() { renderAccounts(); renderTransactions(); renderLegend(); renderFriends(); renderBudgets(); renderGroupOptions(); renderGroups(); renderGroupDetail(); renderSummary(); }
+
+const NEW_BUDGET_CATEGORY = '__new__';
+// Categories offered for a kind: the built-in ones, those already used in the ledger, and those with a budget.
+function categoryNames(kind) {
+  const names = new Set(kind === 'income' ? INCOME_CATEGORIES : categories.map(category => category.name));
+  const used = new Set(state.budgets.filter(budget => budgetKind(budget) === kind).map(budget => budget.category));
+  for (const tx of state.transactions) if (tx.category && budgetActual(tx, kind)) used.add(tx.category);
+  [...used].sort((a, b) => a.localeCompare(b)).forEach(name => names.add(name));
+  return [...names];
+}
+
+function refreshIncomeCategoryOptions(selected = '') {
+  const select = document.getElementById('income-category');
+  const names = categoryNames('income');
+  if (selected && !names.includes(selected)) names.push(selected);
+  select.innerHTML = '<option value="">Choose a source</option>' + names.map(name => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('');
+  select.value = selected;
+}
 
 function refreshBudgetCategoryOptions(selected = '') {
+  const kind = document.getElementById('budget-kind').value;
   const currency = document.getElementById('budget-currency').value;
-  const taken = new Set(state.budgets.filter(budget => budget.currency === currency && budget.id !== state.editingBudgetId).map(budget => budget.category));
-  const available = categories.filter(category => !taken.has(category.name));
+  const taken = new Set(budgetsOf(viewedYear()).filter(budget => budgetKind(budget) === kind && budget.currency === currency && budget.id !== state.editingBudgetId).map(budget => budget.category));
+  const available = categoryNames(kind).filter(name => !taken.has(name));
   const select = document.getElementById('budget-category');
-  select.innerHTML = available.map(category => '<option value="' + esc(category.name) + '">' + esc(category.name) + '</option>').join('');
-  if (available.some(category => category.name === selected)) select.value = selected;
+  select.innerHTML = available.map(name => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('') + (kind === 'income' ? '<option value="' + NEW_BUDGET_CATEGORY + '">＋ New source…</option>' : '');
+  if (available.includes(selected) || (selected === NEW_BUDGET_CATEGORY && kind === 'income')) select.value = selected;
+  syncBudgetForm();
 }
 
-function openBudgetModal(budget = null) {
+function syncBudgetForm() {
+  const income = document.getElementById('budget-kind').value === 'income';
+  const custom = document.getElementById('budget-category').value === NEW_BUDGET_CATEGORY;
+  const field = document.getElementById('budget-new-category');
+  field.closest('label').classList.toggle('hidden', !custom);
+  field.required = custom;
+  document.getElementById('budget-category-label').textContent = income ? 'Income source' : 'Category';
+  document.getElementById('budget-limit-label').textContent = income ? 'Expected per month' : 'Monthly limit';
+  document.getElementById('budget-modal-help').textContent = income ? 'Set what you expect from this source each month and compare it with what comes in.' : 'Budgets track personal spending and your share of shared expenses.';
+  const currency = document.getElementById('budget-currency').value;
+  const draft = { monthly_limit:Number(document.getElementById('budget-limit').value) || 0, month_amounts:readBudgetMonths().amounts };
+  document.getElementById('budget-limit').min = specialMonths(draft).length ? '0' : '0.01';
+  const yearly = yearlyBudget(draft);
+  document.getElementById('budget-derived').textContent = yearly > 0 && currency ? 'Equals ' + money(yearly, currency) + ' per year' + (draft.monthly_limit > 0 ? '.' : '. Not counted in your daily amount.') : 'The yearly amount adds up the twelve months.';
+}
+
+function addBudgetMonthRow(month = null, amount = '') {
+  const list = document.getElementById('budget-months');
+  const used = new Set([...list.querySelectorAll('select')].map(select => Number(select.value)));
+  const chosen = month || MONTH_NAMES.findIndex((name, index) => !used.has(index + 1)) + 1;
+  if (!chosen) return;
+  list.insertAdjacentHTML('beforeend', '<div class="budget-month-row"><select aria-label="Month">' + MONTH_NAMES.map((name, index) => '<option value="' + (index + 1) + '"' + (index + 1 === chosen ? ' selected' : '') + '>' + name + '</option>').join('') + '</select><input type="number" min="0" step="0.01" placeholder="0.00" required aria-label="Amount that month" value="' + esc(amount) + '" /><button type="button" data-remove-month aria-label="Remove this month">×</button></div>');
+  syncBudgetForm();
+}
+
+function readBudgetMonths() {
+  const amounts = {};
+  let error = '';
+  for (const row of document.querySelectorAll('#budget-months .budget-month-row')) {
+    const month = row.querySelector('select').value, text = row.querySelector('input').value, amount = roundCents(Number(text));
+    if (month in amounts) error = MONTH_NAMES[month - 1] + ' appears twice. Keep one amount for each month.';
+    if (text === '' || !Number.isFinite(amount) || amount < 0) { error = error || 'Enter an amount for ' + MONTH_NAMES[month - 1] + '.'; continue; }
+    amounts[month] = amount;
+  }
+  return { amounts, error };
+}
+
+function openBudgetModal(budget = null, preset = {}) {
   state.editingBudgetId = budget?.id || null;
   const form = document.getElementById('budget-form');
   form.reset();
   document.getElementById('budget-form-error').classList.add('hidden');
   document.getElementById('budget-modal-title').textContent = budget ? 'Edit budget' : 'Create a budget';
   document.getElementById('save-budget').innerHTML = budget ? 'Save changes <span>→</span>' : 'Save budget <span>→</span>';
+  document.getElementById('budget-months').innerHTML = '';
+  const kindSelect = document.getElementById('budget-kind');
+  kindSelect.value = budget ? budgetKind(budget) : preset.kind || 'expense';
+  kindSelect.disabled = Boolean(budget);
+  document.getElementById('delete-budget').classList.toggle('hidden', !budget);
   const currencies = [...new Set([...state.accounts.map(account => account.currency), ...state.budgets.map(item => item.currency)])];
   document.getElementById('budget-currency').innerHTML = currencies.map(currency => '<option value="' + esc(currency) + '">' + esc(currency) + '</option>').join('');
-  const preferredCurrency = budget?.currency || (currencies.includes(state.spendCurrency) ? state.spendCurrency : currencies[0] || 'USD');
+  const preferredCurrency = budget?.currency || [state.budgetCurrency, state.mainCurrency].find(currency => currencies.includes(currency)) || currencies[0] || 'USD';
   if (currencies.includes(preferredCurrency)) document.getElementById('budget-currency').value = preferredCurrency;
-  refreshBudgetCategoryOptions(budget?.category || '');
   if (budget) document.getElementById('budget-limit').value = Number(budget.monthly_limit).toFixed(2);
+  if (budget) specialMonths(budget).forEach(([month, amount]) => addBudgetMonthRow(month, amount.toFixed(2)));
+  refreshBudgetCategoryOptions(budget?.category || preset.category || '');
   document.getElementById('budget-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
-  setTimeout(() => document.getElementById('budget-category').focus(), 80);
+  setTimeout(() => document.getElementById(preset.category ? 'budget-limit' : 'budget-category').focus(), 80);
 }
 
 function closeBudgetModal() {
@@ -1694,16 +2219,21 @@ function closeBudgetModal() {
 async function saveBudget(event) {
   event.preventDefault();
   const errorBox = document.getElementById('budget-form-error');
-  const category = document.getElementById('budget-category').value;
+  const kind = document.getElementById('budget-kind').value;
+  const chosen = document.getElementById('budget-category').value;
+  const typed = document.getElementById('budget-new-category').value.trim();
+  const category = chosen === NEW_BUDGET_CATEGORY ? categoryNames(kind).find(name => name.toLowerCase() === typed.toLowerCase()) || typed : chosen;
   const currency = document.getElementById('budget-currency').value;
   const limit = Math.round(Number(document.getElementById('budget-limit').value) * 100) / 100;
+  const months = readBudgetMonths();
   errorBox.classList.add('hidden');
-  if (!category || !currency || !Number.isFinite(limit) || limit <= 0) {
-    errorBox.textContent = 'Choose a category and currency, then enter a monthly limit above zero.';
+  if (months.error) { errorBox.textContent = months.error; errorBox.classList.remove('hidden'); return; }
+  if (!category || !currency || !Number.isFinite(limit) || limit < 0 || (limit === 0 && !Object.keys(months.amounts).length)) {
+    errorBox.textContent = 'Choose a category and currency, then enter a monthly amount above zero.';
     errorBox.classList.remove('hidden');
     return;
   }
-  if (state.budgets.some(budget => budget.id !== state.editingBudgetId && budget.category === category && budget.currency === currency)) {
+  if (budgetsOf(viewedYear()).some(budget => budget.id !== state.editingBudgetId && budgetKind(budget) === kind && budget.category === category && budget.currency === currency)) {
     errorBox.textContent = 'A budget already exists for this category and currency. Edit that budget instead.';
     errorBox.classList.remove('hidden');
     return;
@@ -1713,13 +2243,15 @@ async function saveBudget(event) {
   setBusy(button, true);
   try {
     const result = state.editingBudgetId
-      ? await db.from('budgets').update({ category, currency, monthly_limit:limit }).eq('id', state.editingBudgetId).select().single()
-      : await db.from('budgets').insert({ category, currency, monthly_limit:limit }).select().single();
+      ? await db.from('budgets').update({ kind, category, currency, monthly_limit:limit, month_amounts:months.amounts }).eq('id', state.editingBudgetId).select().single()
+      : await db.from('budgets').insert({ kind, category, currency, monthly_limit:limit, month_amounts:months.amounts, from_year:planStart(viewedYear()) }).select().single();
     if (result.error) throw result.error;
     const index = state.budgets.findIndex(budget => budget.id === result.data.id);
     if (index < 0) state.budgets.push(result.data); else state.budgets[index] = result.data;
+    state.budgetCurrency = currency;
     closeBudgetModal();
     renderBudgets();
+    renderSummary();
     showToast('Monthly budget saved.');
   } catch (error) {
     errorBox.textContent = error.message || 'Could not save this budget.';
@@ -1727,13 +2259,138 @@ async function saveBudget(event) {
   } finally { setBusy(button, false, label); }
 }
 
+// Budget settings: every category in one list, edited as a monthly or a yearly amount.
+const budgetSettings = { unit:'month', month:0, currency:null, drafts:new Map(), baseline:new Map() }; // month 0 = every month
+
+// The amount typed for a year is turned into the monthly base. Months with their own amount keep it;
+// a budget made only of such months is scaled instead.
+function budgetFromYear(draft, yearly) {
+  const special = specialMonths(draft);
+  const fixed = special.reduce((sum, item) => sum + item[1], 0);
+  if (special.length && (draft.monthly_limit === 0 || special.length === 12)) {
+    const ratio = fixed > 0 ? yearly / fixed : 0;
+    return { ...draft, month_amounts:Object.fromEntries(special.map(([month, amount]) => [month, roundCents(fixed > 0 ? amount * ratio : yearly / special.length)])) };
+  }
+  if (yearly < fixed) return null;
+  return { ...draft, monthly_limit:roundCents((yearly - fixed) / (12 - special.length)) };
+}
+
+function openBudgetSettings() {
+  budgetSettings.unit = state.budgetPeriod.unit === 'year' ? 'year' : 'month';
+  budgetSettings.month = 0;
+  budgetSettings.currency = state.budgetCurrency;
+  budgetSettings.drafts = new Map();
+  document.getElementById('budget-settings-currency').innerHTML = document.getElementById('budget-view-currency').innerHTML;
+  document.getElementById('budget-settings-currency').value = budgetSettings.currency;
+  renderBudgetSettings();
+  document.getElementById('budget-settings-modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeBudgetSettings() {
+  const modal = document.getElementById('budget-settings-modal');
+  if (modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+const savedBudget = (kind, category, currency) => budgetsOf(viewedYear()).find(budget => budgetKind(budget) === kind && budget.category === category && budget.currency === currency);
+function budgetDraft(kind, category, currency) {
+  const saved = savedBudget(kind, category, currency);
+  return budgetSettings.drafts.get(JSON.stringify([kind, category, currency])) || { kind, category, currency, monthly_limit:Number(saved?.monthly_limit || 0), month_amounts:{ ...saved?.month_amounts } };
+}
+
+const settingsAmount = draft => budgetSettings.unit === 'year' ? yearlyBudget(draft) : budgetSettings.month ? budgetForMonth(draft, budgetSettings.month) : draft.monthly_limit;
+
+function renderBudgetSettings() {
+  const { unit, month, currency } = budgetSettings;
+  budgetSettings.baseline = new Map(budgetSettings.drafts);
+  const monthSelect = document.getElementById('budget-settings-month');
+  monthSelect.innerHTML = '<option value="0">Every month</option>' + MONTH_NAMES.map((name, index) => '<option value="' + (index + 1) + '">Only ' + name + '</option>').join('');
+  monthSelect.value = String(month);
+  monthSelect.classList.toggle('hidden', unit === 'year');
+  document.querySelectorAll('[data-settings-unit]').forEach(button => { const active = button.dataset.settingsUnit === unit; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
+  document.getElementById('budget-settings-help').textContent = unit === 'year' ? 'Amounts for the whole year. Buddi spreads them over the months, to the cent.' : month ? 'Amounts for ' + MONTH_NAMES[month - 1] + ', every year. Clear one to go back to the usual month.' : 'Amounts for a usual month. They repeat all year.';
+  const elsewhere = [...new Set(budgetsOf(viewedYear()).map(budget => budget.currency))].filter(other => other !== currency);
+  if (elsewhere.length) document.getElementById('budget-settings-help').textContent += ' These are the ones saved in ' + currency + '. You also have some in ' + elsewhere.join(' and ') + '.';
+  document.getElementById('budget-settings-error').classList.add('hidden');
+  const section = kind => '<h3>' + (kind === 'income' ? 'Income' : 'Spending') + '</h3>' + categoryNames(kind).map(category => {
+    const draft = budgetDraft(kind, category, currency), special = specialMonthsText(draft);
+    const own = unit === 'month' && month && draft.month_amounts[month] !== undefined;
+    const value = draft.invalid ?? settingsAmount(draft);
+    return '<label class="budget-settings-row"><span>' + esc(category) + (special ? '<small>' + special + '</small>' : '') + '</span><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="No budget" data-plan-key="' + esc(JSON.stringify([kind, category, currency])) + '" value="' + (Number(value) || own ? Number(value).toFixed(2) : '') + '" /><button type="button" class="category-icon icon-edit" data-icon-category="' + esc(category) + '" title="Change icon" aria-label="Change the icon of ' + esc(category) + '">' + icon(categoryIcon(category)) + '</button></label>';
+  }).join('');
+  document.getElementById('budget-settings-list').innerHTML = section('expense') + section('income');
+  updateBudgetSettingsTotal();
+}
+
+function updateBudgetSettingsTotal() {
+  const { unit, month, currency } = budgetSettings;
+  const total = kind => categoryNames(kind).reduce((sum, category) => sum + settingsAmount(budgetDraft(kind, category, currency)), 0);
+  document.getElementById('budget-settings-total').textContent = 'Spending ' + money(total('expense'), currency) + ' · Income ' + money(total('income'), currency) + (unit === 'year' ? ' per year' : month ? ' in ' + MONTH_NAMES[month - 1] : ' in a usual month');
+}
+
+function updateBudgetDraft(input) {
+  const [kind, category, currency] = JSON.parse(input.dataset.planKey);
+  const current = budgetDraft(kind, category, currency);
+  const amount = Math.max(0, roundCents(Number(input.value) || 0));
+  const clean = { ...current };
+  delete clean.invalid;
+  let next;
+  if (budgetSettings.unit === 'month' && budgetSettings.month) {
+    const month_amounts = { ...clean.month_amounts };
+    if (input.value === '' || amount === clean.monthly_limit) delete month_amounts[budgetSettings.month]; else month_amounts[budgetSettings.month] = amount;
+    next = { ...clean, month_amounts };
+  } else if (budgetSettings.unit === 'month') next = { ...clean, monthly_limit:amount };
+  else if (amount === 0) next = { ...clean, monthly_limit:0, month_amounts:{} };
+  else {
+    // Start from the amounts shown when the list was drawn, so typing digit by digit never rescales an in-between value.
+    const saved = savedBudget(kind, category, currency);
+    const start = budgetSettings.baseline.get(input.dataset.planKey) || { kind, category, currency, monthly_limit:Number(saved?.monthly_limit || 0), month_amounts:{ ...saved?.month_amounts } };
+    next = budgetFromYear({ ...start, invalid:undefined }, amount) || { ...start, invalid:amount };
+  }
+  budgetSettings.drafts.set(input.dataset.planKey, next);
+  updateBudgetSettingsTotal();
+}
+
+async function saveBudgetSettings(event) {
+  event.preventDefault();
+  const errorBox = document.getElementById('budget-settings-error');
+  const fail = message => { errorBox.textContent = message; errorBox.classList.remove('hidden'); };
+  errorBox.classList.add('hidden');
+  const drafts = [...budgetSettings.drafts.values()];
+  const invalid = drafts.find(draft => draft.invalid !== undefined);
+  if (invalid) return fail('The yearly amount for ' + invalid.category + ' is lower than its months with their own amount (' + specialMonthsText(invalid) + ').');
+  const isEmpty = draft => draft.monthly_limit === 0 && !Object.values(draft.month_amounts).some(amount => amount > 0);
+  const rows = drafts.filter(draft => !isEmpty(draft)).map(({ kind, category, currency, monthly_limit, month_amounts }) => ({ kind, category, currency, monthly_limit, month_amounts, from_year:planStart(viewedYear()) }));
+  const removed = drafts.filter(isEmpty).map(draft => savedBudget(draft.kind, draft.category, draft.currency)).filter(Boolean);
+  if (removed.length && !window.confirm('Remove the budget for ' + removed.map(budget => budget.category).join(', ') + '?')) return;
+  const button = document.getElementById('save-budget-settings');
+  setBusy(button, true);
+  try {
+    if (rows.length) { const result = await db.from('budgets').upsert(rows, { onConflict:'owner_id,from_year,kind,category,currency' }); if (result.error) throw result.error; }
+    if (removed.length) { const result = await db.from('budgets').delete().in('id', removed.map(budget => budget.id)); if (result.error) throw result.error; }
+    const fresh = await db.from('budgets').select('*').order('category');
+    if (fresh.error) throw fresh.error;
+    state.budgets = fresh.data;
+    state.budgetCurrency = budgetSettings.currency;
+    closeBudgetSettings();
+    renderBudgets();
+    renderSummary();
+    showToast('Budgets saved.');
+  } catch (error) { fail(error.message || 'Could not save these budgets.'); }
+  finally { setBusy(button, false, 'Save budgets <span>→</span>'); }
+}
+
 async function deleteBudget(budgetId) {
   const budget = state.budgets.find(item => item.id === budgetId);
-  if (!budget || !window.confirm('Delete the ' + budget.category + ' budget for ' + budget.currency + '?')) return;
+  if (!budget || !window.confirm('Delete the ' + budget.category + (budgetKind(budget) === 'income' ? ' income' : '') + ' budget for ' + budget.currency + '?')) return;
   const result = await db.from('budgets').delete().eq('id', budgetId);
   if (result.error) { showToast(result.error.message || 'Could not delete this budget.'); return; }
   state.budgets = state.budgets.filter(item => item.id !== budgetId);
+  closeBudgetModal();
   renderBudgets();
+  renderSummary();
   showToast('Budget deleted.');
 }
 
@@ -1747,22 +2404,25 @@ function openSettlementModal(memberId, currency = null) {
   const amount = Math.abs(friend.balance);
   const matchingAccounts = state.accounts.filter(account => account.currency === friend.currency);
   document.getElementById('settlement-form').reset();
+  clearSettlementVoice();
   document.getElementById('settlement-modal-title').textContent = incoming ? 'Record money received' : 'Record a repayment';
   document.getElementById('settlement-context').textContent = incoming
     ? friend.name + ' is paying you back · ' + friend.note
     : 'You are paying ' + friend.name + ' · ' + friend.note;
   document.getElementById('settlement-amount').value = amount.toFixed(2);
   document.getElementById('settlement-amount').max = amount.toFixed(2);
-  document.getElementById('settlement-date').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('settlement-date').value = localToday();
   document.getElementById('settlement-account-label').textContent = incoming ? 'Deposit into' : 'Pay from';
   document.getElementById('settlement-account').innerHTML = matchingAccounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
+  if (matchingAccounts.length) document.getElementById('settlement-account').value = usualAccount(friend.currency, incoming).account.id;
   document.getElementById('settlement-account').disabled = !matchingAccounts.length;
   document.getElementById('settlement-help').textContent = matchingAccounts.length
     ? 'This payment reduces the outstanding balance. You can record a smaller amount for a partial payment.'
     : 'Add a ' + friend.currency + ' account before recording this payment.';
   document.getElementById('settlement-error').classList.add('hidden');
+  document.getElementById('save-settlement').innerHTML = 'Record payment <span>→</span>';
   document.getElementById('save-settlement').disabled = !matchingAccounts.length;
   document.getElementById('settlement-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
@@ -1782,21 +2442,23 @@ function openSettlementEdit(transactionId) {
   const maxAmount = tx.kind === 'shared_receivable' ? Number(tx.amount) : Math.abs(baseBalance);
   const incoming = tx.kind === 'settlement_received';
   document.getElementById('settlement-form').reset();
+  clearSettlementVoice();
   document.getElementById('settlement-modal-title').textContent = tx.kind === 'shared_receivable' ? 'Edit shared balance' : incoming ? 'Edit money received' : 'Edit repayment';
   document.getElementById('settlement-context').textContent = member.display_name + ' · ' + (group?.name || 'Shared expenses') + ' · ' + tx.currency;
   document.getElementById('settlement-amount').value = Number(tx.amount).toFixed(2);
   document.getElementById('settlement-amount').max = maxAmount.toFixed(2);
   document.getElementById('settlement-date').value = tx.date;
   document.getElementById('settlement-account-label').textContent = incoming ? 'Deposit into' : 'Paid from';
-  document.getElementById('settlement-account').innerHTML = state.accounts.filter(account => account.currency === tx.currency).map(account =>
+  document.getElementById('settlement-account').innerHTML = accountsForEdit(tx).filter(account => account.currency === tx.currency).map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
   document.getElementById('settlement-account').value = tx.accountId;
-  document.getElementById('settlement-account').disabled = !state.accounts.some(account => account.currency === tx.currency);
+  document.getElementById('settlement-account').disabled = !accountsForEdit(tx).some(account => account.currency === tx.currency);
   document.getElementById('settlement-help').textContent = tx.kind === 'shared_receivable' ? 'Change the date, amount, or personal account used for this shared balance.' : 'You can change the date, amount, or account. The payment cannot exceed the balance available before this repayment.';
   document.getElementById('settlement-error').classList.add('hidden');
   document.getElementById('save-settlement').disabled = document.getElementById('settlement-account').disabled;
   document.getElementById('save-settlement').innerHTML = 'Save changes →';
+  document.getElementById('delete-settlement').classList.remove('hidden');
   document.getElementById('settlement-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   setTimeout(() => document.getElementById('settlement-amount').focus(), 80);
@@ -1810,6 +2472,7 @@ function closeSettlementModal() {
   state.settlementMemberId = null;
   state.settlementCurrency = null;
   state.editingSettlementId = null;
+  document.getElementById('delete-settlement').classList.add('hidden');
   document.getElementById('save-settlement').innerHTML = 'Record payment <span>→</span>';
 }
 
@@ -1854,6 +2517,7 @@ async function saveSettlement(event) {
       counterparty_member_id:editing?.counterpartyMemberId || friend.memberId,
       confirmed_at:new Date().toISOString()
     };
+    if (editing) Object.assign(changes, usdValueAfterEdit(editing, amount, editing.currency));
     const result = editing
       ? await db.from('transactions').update(changes).eq('id', editing.id).select('id').single()
       : await db.from('transactions').insert(changes).select('id').single();
@@ -1887,7 +2551,7 @@ async function skipSetup() {
       renderAll();
     }
     await completeOnboarding();
-    showToast('Setup skipped. Reopen Help any time.');
+    showToast('Setup skipped. Reopen it from your profile menu, under Setup guide.');
   } catch (error) { setupError(error.message || 'Could not skip setup.'); }
 }
 function renderSetupStep() {
@@ -1915,7 +2579,7 @@ function renderSetupStep() {
     document.getElementById('setup-content').innerHTML = '<form id="setup-group-form"><label class="field-label">Group name <small class="field-hint">Optional</small><input name="name" placeholder="e.g. Home or Trip" /></label><label class="field-label">People in this group <small class="field-hint">Separate names with commas.</small><input name="members" placeholder="e.g. Jamie, Alex" /></label></form>';
     document.getElementById('setup-actions').innerHTML = '<button class="setup-link" type="button" data-setup-back>Back</button><button class="setup-link" type="button" data-setup-skip>Skip group</button><button class="primary-button" type="button" data-setup-group-next>Continue <span>→</span></button>';
   } else {
-    document.getElementById('setup-content').innerHTML = '<div class="setup-ready"><span class="setup-ready-icon">✓</span><div><strong>Your workspace is ready</strong><small>Your entries stay in your private Buddi ledger.</small></div></div>';
+    document.getElementById('setup-content').innerHTML = '<div class="setup-ready"><span class="setup-ready-icon">' + icon('check') + '</span><div><strong>Your workspace is ready</strong><small>Your entries stay in your private Buddi ledger.</small></div></div>';
     document.getElementById('setup-actions').innerHTML = '<button class="setup-link" type="button" data-setup-back>Back</button><button class="setup-link" type="button" data-setup-finish>Finish setup</button><button class="primary-button" type="button" data-setup-transaction>' + (state.transactions.length ? 'Add a transaction' : 'Add first transaction') + ' <span>→</span></button>';
   }
 }
@@ -1971,11 +2635,20 @@ async function completeOnboarding() {
   closeSetup();
 }
 
+// Someone starting out, with nothing organized yet, can keep each currency in its own group from the second currency on.
+const currencyGroupName = currency => currency === 'USD' ? 'Dollars' : currency === 'PEN' ? 'Soles' : currency;
+function canSplitByCurrency() {
+  const all = state.accounts.concat(state.archivedAccounts);
+  return !state.editingAccountId && all.length > 0 && all.length <= 6 && all.every(account => accountGroupName(account) === 'Other') && all.some(account => account.currency !== document.getElementById('new-account-currency').value);
+}
+function showSplitOffer() { document.getElementById('split-offer').classList.toggle('hidden', !canSplitByCurrency()); }
 function openAccountModal(account = null) {
   state.editingAccountId = account?.id || null;
   document.getElementById('account-form').reset();
   document.getElementById('account-modal-title').textContent = account ? 'Edit account' : 'Add an account';
   document.querySelector('#account-form button[type="submit"]').innerHTML = account ? 'Save changes <span>→</span>' : 'Save account <span>→</span>';
+  document.getElementById('archive-account').classList.toggle('hidden', !account);
+  document.getElementById('archive-account').textContent = account && !accountMovements(account.id) ? 'Delete account' : 'Archive account';
   document.getElementById('new-account-balance').value = account ? Number(account.opening_balance).toFixed(2) : '0.00';
   document.getElementById('new-account-name').value = account?.name || '';
   document.getElementById('new-account-group').value = account?.group_name || 'Other';
@@ -1986,6 +2659,7 @@ function openAccountModal(account = null) {
     ? 'This account has transactions. Its currency is locked so the existing amounts stay accurate.'
     : 'Changing the currency affects how this account\'s balance is shown. It can\'t change after transactions are recorded.';
   document.getElementById('account-form-error').classList.add('hidden');
+  showSplitOffer();
   document.getElementById('account-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
   setTimeout(() => document.getElementById('new-account-name').focus(), 80);
@@ -2009,18 +2683,25 @@ async function saveAccount(event) {
   errorBox.classList.add('hidden');
   if (!name || !Number.isFinite(balance)) { errorBox.textContent = 'Enter an account name and a valid starting balance.'; errorBox.classList.remove('hidden'); return; }
   if (state.accounts.some(account => account.id !== existing?.id && account.name.toLowerCase() === name.toLowerCase() && account.currency === currency)) { errorBox.textContent = 'An account with this name and currency already exists.'; errorBox.classList.remove('hidden'); return; }
+  if (state.archivedAccounts.some(account => account.name.toLowerCase() === name.toLowerCase() && account.currency === currency)) { errorBox.textContent = 'An archived account already has this name and currency. Reactivate it from Accounts → Archived, or use another name.'; errorBox.classList.remove('hidden'); return; }
   const hasHistory = existing && state.transactions.some(tx => tx.accountId === existing.id || tx.sourceAccountId === existing.id || tx.destinationAccountId === existing.id);
   if (hasHistory && currency !== existing.currency) { errorBox.textContent = 'Currency is locked because this account has recorded transactions.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#account-form button[type="submit"]');
   const label = existing ? 'Save changes →' : 'Save account →';
   setBusy(button, true);
   try {
-    const canonicalGroupName = ensureAccountGroup(groupName);
+    const splitting = !existing && canSplitByCurrency() && document.getElementById('split-currencies').checked;
+    const canonicalGroupName = ensureAccountGroup(splitting ? currencyGroupName(currency) : groupName);
     const result = existing
       ? await db.from('accounts').update({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).eq('id', existing.id).select('id').single()
       : await db.from('accounts').insert({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).select('id').single();
     if (result.error) throw result.error;
     const savedAccountId = result.data.id;
+    if (splitting) for (const code of new Set(state.accounts.map(account => account.currency))) {
+      const moved = await db.from('accounts').update({ group_name:ensureAccountGroup(currencyGroupName(code)) }).in('id', state.accounts.filter(account => account.currency === code).map(account => account.id));
+      if (moved.error) throw moved.error;
+    }
+    if (splitting) { const layout = accountLayout(); layout.groups = layout.groups.filter(group => group !== 'Other'); saveAccountLayout(layout); }
     if (!existing || accountGroupName(existing).toLowerCase() !== canonicalGroupName.toLowerCase()) {
       const layout = accountLayout();
       const groupAccounts = sortedAccountsInGroup(canonicalGroupName).filter(account => account.id !== savedAccountId);
@@ -2040,19 +2721,21 @@ function setView(view) {
   document.querySelectorAll('.view-panel').forEach(panel => panel.classList.add('hidden'));
   document.getElementById(view + '-view')?.classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === view));
-  const labels = { overview:'Overview', transactions:'Transactions', accounts:'Accounts', shared:'Shared with you', budgets:'Budgets', group:groupFor(state.openGroupId)?.name || 'Group' };
-  document.getElementById('breadcrumb-title').textContent = labels[view] || 'Overview';
   if (view === 'group') document.querySelector('.nav-item[data-view="shared"]')?.classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
   window.scrollTo({ top:0, behavior:'smooth' });
 }
 function openModal(kind = 'personal_expense', groupName = '') {
   clearReceiptSelection();
+  resetVoiceCapture();
+  // A plain "Add transaction" (no preset type or group) asks audio or manual first.
+  setEntryMode(arguments.length ? 'manual' : 'choose');
   document.getElementById('transaction-modal').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
-  state.myShareEdited = false;
+  document.querySelector('#expense-form button[type="submit"]').innerHTML = 'Save transaction <span>→</span>';
+  state.myShareEdited = false; state.myShareAll = false; state.dollarMarkSet = false;
   setKind(kind);
-  document.getElementById('date').value = new Date().toISOString().slice(0, 10);
+  document.getElementById('date').value = localToday();
   renderGroupOptions();
   if (groupName) {
     document.getElementById('group-name').value = groupName;
@@ -2076,17 +2759,17 @@ function openTransactionEdit(transactionId) {
   document.getElementById('amount').value = Number(tx.amount).toFixed(2);
   document.getElementById('date').value = tx.date;
   document.querySelector('#expense-form button[type="submit"]').innerHTML = 'Save changes <span>→</span>';
+  document.getElementById('delete-transaction').classList.remove('hidden');
   if (tx.kind === 'shared') {
     const group = groupFor(tx.groupId);
-    document.getElementById('group-name').value = group?.name || tx.groupName;
+    document.getElementById('group-name').value = isDirectGroup(group) ? '' : group?.name || tx.groupName;
     document.getElementById('group-name').readOnly = true;
     document.getElementById('friends').value = tx.friends.join(', ');
     document.getElementById('category').value = tx.category;
     document.getElementById('my-share').value = Number(tx.mine).toFixed(2);
-    state.myShareEdited = true;
     document.getElementById('shared-payer').value = tx.payerMemberId ? 'someone-else' : 'you';
     document.getElementById('payer-name').value = tx.payerName === 'You' ? '' : tx.payerName;
-    document.getElementById('account').innerHTML = state.accounts.filter(account => account.currency === tx.currency).map(account =>
+    document.getElementById('account').innerHTML = accountsForEdit(tx).filter(account => account.currency === tx.currency).map(account =>
       '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
     ).join('');
     if (tx.accountId) document.getElementById('account').value = tx.accountId;
@@ -2094,23 +2777,39 @@ function openTransactionEdit(transactionId) {
     document.querySelector('.ai-privacy-note').classList.add('hidden');
     document.querySelector('.receipt-picker').classList.add('hidden');
     syncPayerFields();
+    // An equal split stays equal when the amount or the people change, and an expense that is all yours stays all yours.
+    // Only a share typed by hand is left as it was.
+    state.myShareAll = Math.abs(tx.mine - tx.amount) < 0.005;
+    const parts = tx.splits.map(split => Number(split.share_amount));
+    state.myShareEdited = Math.abs(tx.mine - equalShare(tx.amount)) >= 0.015 || (parts.length > 1 && Math.max(...parts) - Math.min(...parts) >= 0.015);
     updateSplitPreview();
   } else if (tx.kind === 'transfer') {
+    document.getElementById('source-account').innerHTML = accountsForEdit(tx).map(account => '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>').join('');
     document.getElementById('source-account').value = tx.sourceAccountId;
     updateTransferDestinationOptions();
     document.getElementById('destination-account').value = tx.destinationAccountId;
+    document.getElementById('received-amount').value = tx.currency !== tx.destinationCurrency ? Number(tx.destinationAmount).toFixed(2) : '';
+    // A saved record shows what it has. It is never marked on its own.
+    if (tx.currency !== tx.destinationCurrency) { state.dollarMarkSet = true; document.getElementById('dollar-mark').checked = Boolean(dollarMark(tx)); }
+    syncReceivedAmount();
   } else {
-    document.getElementById('account').innerHTML = state.accounts.filter(account => account.currency === tx.currency).map(account =>
+    document.getElementById('account').innerHTML = accountsForEdit(tx).filter(account => account.currency === tx.currency).map(account =>
       '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
     ).join('');
     document.getElementById('account').value = tx.accountId;
     if (tx.kind === 'personal_expense') document.getElementById('category').value = tx.category;
     if (tx.kind === 'expense_refund') document.getElementById('category').value = tx.category;
-    if (tx.kind === 'balance_adjustment') document.getElementById('adjustment-direction').value = tx.adjustmentDirection;
+    if (tx.kind === 'income') refreshIncomeCategoryOptions(tx.category);
+    if (tx.kind === 'balance_adjustment') {
+      document.getElementById('adjustment-direction').value = tx.adjustmentDirection;
+      document.getElementById('adjustment-category').value = tx.category === 'Loan' ? 'Loan' : 'Balance adjustment';
+      syncLoanFields();
+    }
   }
 }
 
 function closeModal() {
+  resetVoiceCapture();
   document.getElementById('transaction-modal').classList.add('hidden');
   document.body.style.overflow = '';
   document.getElementById('expense-form').reset();
@@ -2120,6 +2819,7 @@ function closeModal() {
   document.querySelector('.ai-privacy-note').classList.remove('hidden');
   document.querySelector('.receipt-picker').classList.remove('hidden');
   state.editingTransactionId = null;
+  document.getElementById('delete-transaction').classList.add('hidden');
   clearReceiptSelection();
   document.getElementById('form-error').classList.add('hidden');
   state.myShareEdited = false;
@@ -2141,6 +2841,10 @@ function setKind(kind) {
   const refund = kind === 'expense_refund';
   document.getElementById('shared-fields').classList.toggle('hidden', !shared);
   document.getElementById('category-field').classList.toggle('hidden', !(expense || shared || refund));
+  const income = kind === 'income';
+  document.getElementById('income-category-field').classList.toggle('hidden', !income);
+  document.getElementById('income-category').required = income;
+  if (income) refreshIncomeCategoryOptions(document.getElementById('income-category').value);
   document.getElementById('transfer-fields').classList.toggle('hidden', !transfer);
   document.getElementById('adjustment-fields').classList.toggle('hidden', !adjustment);
   document.querySelector('.voice-entry').classList.remove('hidden');
@@ -2150,36 +2854,84 @@ function setKind(kind) {
   document.getElementById('category').required = expense || shared;
   document.getElementById('source-account').required = transfer;
   document.getElementById('destination-account').required = transfer;
+  syncReceivedAmount();
   syncPayerFields();
   if (shared) updateSplitPreview();
+}
+// A loan must say which account the money reached, so no account is assumed for a new one.
+function syncLoanFields() {
+  const select = document.getElementById('account');
+  const loan = state.entryKind === 'balance_adjustment' && document.getElementById('adjustment-category').value === 'Loan';
+  const blank = select.querySelector('option[value=""]');
+  if (loan && !state.editingTransactionId && !blank) {
+    select.insertAdjacentHTML('afterbegin', '<option value="">Choose the account</option>');
+    select.value = '';
+    select.dispatchEvent(new Event('change', { bubbles:true }));
+  } else if (!loan && blank) {
+    const unset = !select.value;
+    blank.remove();
+    if (unset && select.options.length) select.selectedIndex = 0;
+    select.dispatchEvent(new Event('change', { bubbles:true }));
+  }
+  if (state.entryKind === 'balance_adjustment') document.getElementById('account-field').firstChild.textContent = !loan ? 'Account' : document.getElementById('adjustment-direction').value === 'decrease' ? 'Paid from' : 'Deposited into';
 }
 function syncPayerFields() {
   const shared = state.entryKind === 'shared_expense';
   const other = shared && document.getElementById('shared-payer').value === 'someone-else';
   document.getElementById('payer-name-field').classList.toggle('hidden', !other);
+  const currencyField = document.getElementById('shared-currency-field'), currencySelect = document.getElementById('shared-currency');
+  const editingTx = state.transactions.find(tx => tx.id === state.editingTransactionId);
+  if (editingTx) currencySelect.value = editingTx.currency;
+  else if (other && currencyField.classList.contains('hidden')) currencySelect.value = accountFor(document.getElementById('account').value)?.currency || 'USD';
+  currencySelect.disabled = Boolean(editingTx); // like an account's currency, it is fixed once recorded
+  currencyField.classList.toggle('hidden', !other);
   const needsAccount = !['shared_expense', 'transfer'].includes(state.entryKind) || (shared && !other);
   document.getElementById('account-field').classList.toggle('hidden', !needsAccount);
   document.getElementById('account').required = needsAccount;
   document.getElementById('account-field').firstChild.textContent = ['income', 'expense_refund'].includes(state.entryKind) ? 'Deposit into' : state.entryKind === 'balance_adjustment' ? 'Account' : 'Paid from';
+  syncLoanFields();
 }
 function showToast(message) { const toast = document.getElementById('toast'); toast.textContent = message; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 2600); }
+// Someone else paid: no account of the owner moves, so the currency is chosen on its own.
+const sharedPaidByOther = () => state.entryKind === 'shared_expense' && document.getElementById('shared-payer').value === 'someone-else';
+const entryCurrency = () => sharedPaidByOther() ? document.getElementById('shared-currency').value : accountFor(document.getElementById('account').value)?.currency || 'USD';
+// When the only other person is the payer and the owner's share is the whole bill, nobody else shares it.
+function withoutSolePayer(names, amount, mine) {
+  const payer = document.getElementById('payer-name').value.trim().toLowerCase();
+  return sharedPaidByOther() && names.length === 1 && names[0].toLowerCase() === payer && amount > 0 && Math.abs(mine - amount) < 0.005 ? [] : names;
+}
+// What each of the others owes. An expense saved with different parts, such as a bill split by what each one had, keeps those proportions.
+function sharesOfOthers(rest, names, editing) {
+  const before = names.map(name => Number(editing?.splits?.find(split => memberFor(split.group_member_id)?.display_name.trim().toLowerCase() === name.trim().toLowerCase())?.share_amount || 0));
+  if (!editing || before.length !== editing.splits.length || before.some(share => !share) || Math.max(...before) - Math.min(...before) < 0.015) return splitCents(rest, names.length);
+  const cents = Math.round(rest * 100), sum = before.reduce((total, share) => total + share, 0), parts = before.map(share => Math.max(1, Math.floor(cents * share / sum + 1e-6)));
+  let left = cents - parts.reduce((total, part) => total + part, 0);
+  for (let i = 0; left > 0; i = (i + 1) % parts.length) { parts[i] += 1; left -= 1; }
+  while (left < 0) { parts[parts.indexOf(Math.max(...parts))] -= 1; left += 1; }
+  return parts.map(part => part / 100);
+}
+const equalShare = total => Math.round(total * 100 / (participantNames().length + 1)) / 100;
 function updateSplitPreview() {
+  const currency = entryCurrency(), money = amount => formatMoney(amount, currency);
   const total = Number(document.getElementById('amount').value || 0);
-  const names = participantNames();
+  let names = participantNames();
   const mineField = document.getElementById('my-share');
-  if (!state.myShareEdited && total > 0) mineField.value = (Math.round(total * 100 / (names.length + 1)) / 100).toFixed(2);
+  if (state.myShareAll && sharedPaidByOther()) { if (total > 0) mineField.value = total.toFixed(2); }
+  else if (!state.myShareEdited && total > 0) mineField.value = equalShare(total).toFixed(2);
+  document.getElementById('split-equally').classList.toggle('hidden', !names.length || !total || Math.abs(Number(mineField.value || 0) - equalShare(total)) < 0.015);
   const mine = Number(mineField.value || 0);
+  names = withoutSolePayer(names, total, mine);
   const group = document.getElementById('group-name').value.trim();
   const other = document.getElementById('shared-payer').value === 'someone-else';
   const payer = document.getElementById('payer-name').value.trim();
   const preview = document.getElementById('split-preview');
   const allMine = other && !names.length;
   if (allMine && total > 0 && !state.myShareEdited) mineField.value = total.toFixed(2);
-  if (allMine && group && payer && total > 0 && Math.abs(Number(mineField.value || 0) - total) < 0.005) { preview.textContent = 'All of it is your expense: ' + money(total) + ' · paid by ' + payer + ' · you owe ' + money(total) + ' to ' + payer + '. Your personal account does not move.'; return; }
-  if (!total || !group || !names.length || mine <= 0 || mine >= total) { preview.textContent = other ? 'Enter a total, group, and who paid. Leave "Split with" empty if all of it was yours.' : 'Enter a total, group, at least one person, and your share to preview the split.'; return; }
+  if (allMine && payer && total > 0 && Math.abs(Number(mineField.value || 0) - total) < 0.005) { preview.textContent = 'All of it is your expense: ' + money(total) + ' · paid by ' + payer + ' · you owe ' + money(total) + ' to ' + payer + '. Your personal account does not move.'; return; }
+  if (!total || !names.length || mine <= 0 || mine >= total) { preview.textContent = other ? 'Enter the total and who paid. If all of it was yours, make your share the full amount.' : 'Enter a total, at least one person, and your share to preview the split.'; return; }
   if (other && !payer) { preview.textContent = 'Your personal expense: ' + money(mine) + '. Add who paid to see the balance.'; return; }
   if (other) { preview.textContent = 'Your personal expense: ' + money(mine) + ' · paid by ' + payer + ' · you owe ' + money(mine) + ' to ' + payer + '. Your personal account does not move.'; return; }
-  const shares = splitCents(total - mine, names.length);
+  const shares = sharesOfOthers(total - mine, names, state.transactions.find(tx => tx.id === state.editingTransactionId));
   const low = Math.min(...shares), high = Math.max(...shares);
   preview.textContent = 'Your personal expense: ' + money(mine) + ' · ' + money(total) + ' leaves your account · each other person owes ' + (low === high ? money(low) : money(low) + '–' + money(high)) + '.';
 }
@@ -2195,7 +2947,21 @@ async function upsertMember(groupId, name) {
   if (group) group.members.push(result.data);
   return result.data;
 }
+async function ensureDirectGroup() {
+  if (!state.directGroup) {
+    const result = await db.from('groups').insert({ name:DIRECT_LABEL, is_direct:true }).select().single();
+    if (result.error) throw result.error;
+    state.directGroup = Object.assign({}, result.data, { members:[] });
+  }
+  return state.directGroup;
+}
+// A blank group name records the expense with people directly, outside any group.
 async function findOrCreateGroup(name, names = []) {
+  if (!name.trim()) {
+    const direct = await ensureDirectGroup();
+    for (const memberName of names) await upsertMember(direct.id, memberName);
+    return direct;
+  }
   let group = state.groups.find(item => item.name.toLowerCase() === name.toLowerCase());
   if (!group) {
     const result = await db.from('groups').insert({ name }).select().single();
@@ -2215,9 +2981,66 @@ async function saveGroup(event) {
   if (state.groups.some(group => group.name.toLowerCase() === name.toLowerCase())) { errorBox.textContent = 'A group with this name already exists. Choose it from the list or use another name.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#group-form button[type="submit"]');
   setBusy(button, true);
-  try { await findOrCreateGroup(name, names); renderAll(); closeGroupModal(); showToast(name + ' group saved to Supabase.'); }
+  try { await findOrCreateGroup(name, names); renderAll(); closeGroupModal(); showToast(name + ' group saved.'); }
   catch (error) { errorBox.textContent = error.message || 'Could not save this group.'; errorBox.classList.remove('hidden'); }
   finally { setBusy(button, false, 'Create group →'); }
+}
+
+// The saved USD value belongs to the saved amount. When an edit changes the amount, keep the same rate.
+function usdValueAfterEdit(tx, amount, currency) {
+  if (tx.usdAmount === null || tx.usdAmount === undefined) return {};
+  if (currency !== tx.currency) return { usd_amount_snapshot:currency === 'USD' ? amount : null };
+  if (Math.abs(amount - tx.amount) < 0.005) return {};
+  return { usd_amount_snapshot:Math.max(0.01, Math.round(tx.usdAmount * amount / tx.amount * 100) / 100) };
+}
+
+/* ---------- Delete, with time to undo ---------- */
+// The record leaves the screen at once and the database only when the undo time ends, so undoing never has to rebuild it.
+// Balances are always worked out from the records: a transfer goes back on both accounts and a shared bill clears its debts.
+const UNDO_SECONDS = 7;
+let pendingDelete = null;
+function refreshAfterDelete() { calculateFriendBalances(); renderAll(); }
+async function deleteTransaction(id) {
+  await commitDelete();
+  const index = state.transactions.findIndex(tx => tx.id === id);
+  if (index < 0) return;
+  const [tx] = state.transactions.splice(index, 1);
+  pendingDelete = { tx, timer:setTimeout(commitDelete, UNDO_SECONDS * 1000) };
+  refreshAfterDelete();
+  const effect = tx.kind === 'transfer' ? ' Both accounts were updated.' : tx.kind.startsWith('settlement_') ? ' That debt is open again.' : tx.kind.startsWith('shared') ? ' Shared balances were updated.' : '';
+  document.getElementById('undo-text').textContent = '“' + tx.title + '” deleted.' + effect;
+  document.getElementById('undo-bar').classList.add('show');
+}
+function undoDelete() {
+  if (!pendingDelete || pendingDelete.saving) return;
+  const { tx, timer } = pendingDelete;
+  clearTimeout(timer);
+  pendingDelete = null;
+  document.getElementById('undo-bar').classList.remove('show');
+  // A save may have reloaded the list meanwhile, so the place is found again instead of remembered.
+  const at = state.transactions.findIndex(other => other.date < tx.date);
+  state.transactions.splice(at < 0 ? state.transactions.length : at, 0, tx);
+  refreshAfterDelete();
+  loadWorkspaceData().then(renderAll).catch(() => {}); // back to the saved order
+  showToast('“' + tx.title + '” is back.');
+}
+async function commitDelete() {
+  const current = pendingDelete;
+  if (!current) return;
+  if (current.saving) return current.saving;
+  clearTimeout(current.timer);
+  document.getElementById('undo-bar').classList.remove('show');
+  current.saving = (async () => {
+    const result = await db.from('transactions').delete().eq('id', current.tx.id).select('id');
+    if (pendingDelete === current) pendingDelete = null;
+    if (result.error || !result.data?.length) {
+      showToast('Could not delete “' + current.tx.title + '”. It is still in your records.');
+      try { await loadWorkspaceData(); renderAll(); } catch {}
+      return;
+    }
+    try { await removeReceiptPath(current.tx.receiptPath); } catch {}
+  })();
+  return current.saving;
 }
 
 async function saveTransaction(event) {
@@ -2235,16 +3058,23 @@ async function saveTransaction(event) {
   const account = accountFor(document.getElementById('account').value);
   const sourceAccount = accountFor(document.getElementById('source-account').value);
   const destinationAccount = accountFor(document.getElementById('destination-account').value);
-  const names = participantNames();
+  const names = withoutSolePayer(participantNames(), amount, mine);
   const groupName = document.getElementById('group-name').value.trim();
   const paidByOther = document.getElementById('shared-payer').value === 'someone-else';
   const payerName = document.getElementById('payer-name').value.trim();
   if (!title || !amount || amount <= 0 || !date || (!shared && !transfer && !account) || (shared && !paidByOther && !account)) { errorBox.textContent = 'Enter the description, amount, date, and a valid account.'; errorBox.classList.remove('hidden'); return; }
-  if (transfer && (!sourceAccount || !destinationAccount || sourceAccount.id === destinationAccount.id || sourceAccount.currency !== destinationAccount.currency)) { errorBox.textContent = 'Choose two different accounts with the same currency. Cross-currency transfers need an exchange-rate rule first.'; errorBox.classList.remove('hidden'); return; }
+  if (transfer && (!sourceAccount || !destinationAccount || sourceAccount.id === destinationAccount.id)) { errorBox.textContent = 'Choose two different accounts.'; errorBox.classList.remove('hidden'); return; }
+  const exchange = transfer && sourceAccount.currency !== destinationAccount.currency;
+  const mark = exchange && document.getElementById('dollar-mark').checked ? DOLLAR_MARKS[sourceAccount.currency === 'PEN' ? 'buy' : 'sell'] : '';
+  const received = Math.round(Number(document.getElementById('received-amount').value) * 100) / 100;
+  if (exchange && !(received > 0)) { errorBox.textContent = 'Enter how much arrived in ' + destinationAccount.currency + '.'; errorBox.classList.remove('hidden'); return; }
+  const arrival = exchange
+    ? { destination_amount:received, destination_currency:destinationAccount.currency, usd_amount_snapshot:sourceAccount.currency === 'USD' ? amount : received }
+    : { destination_amount:amount, destination_currency:sourceAccount?.currency };
   // Someone else paid and nobody else shares it: the whole bill is the owner's expense, owed to the payer.
   const allMine = shared && paidByOther && !names.length;
-  if (shared && allMine && (!groupName || !payerName || Math.abs(mine - amount) >= 0.005)) { errorBox.textContent = 'Add a group and who paid. With nobody else in the split, your share must be the full amount.'; errorBox.classList.remove('hidden'); return; }
-  if (shared && !allMine && (!groupName || !names.length || mine <= 0 || mine >= amount || amount - mine < names.length * 0.01 || (paidByOther && !payerName))) { errorBox.textContent = 'Add a group, at least one other person, who paid, and a personal share that leaves at least one cent for each participant.'; errorBox.classList.remove('hidden'); return; }
+  if (shared && allMine && (!payerName || Math.abs(mine - amount) >= 0.005)) { errorBox.textContent = 'Add who paid. With nobody else in the split, your share must be the full amount.'; errorBox.classList.remove('hidden'); return; }
+  if (shared && !allMine && (!names.length || mine <= 0 || mine >= amount || amount - mine < names.length * 0.01 || (paidByOther && !payerName))) { errorBox.textContent = 'Add at least one other person, who paid, and a personal share that leaves at least one cent for each participant.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#expense-form button[type="submit"]');
   const submitLabel = state.editingTransactionId ? 'Save changes →' : 'Save transaction →';
   setBusy(button, true);
@@ -2253,12 +3083,12 @@ async function saveTransaction(event) {
     if (state.editingTransactionId && !editing) throw new Error('This transaction is no longer available. Refresh and try again.');
     if (editing?.kind === 'shared') {
       const existingGroup = groupFor(editing.groupId);
-      if (!existingGroup || existingGroup.name.toLowerCase() !== groupName.toLowerCase()) throw new Error('The shared group changed. Refresh and try again.');
+      if (!existingGroup || (isDirectGroup(existingGroup) ? groupName !== '' : existingGroup.name.toLowerCase() !== groupName.toLowerCase())) throw new Error('The shared group changed. Refresh and try again.');
       const group = await findOrCreateGroup(groupName, paidByOther ? names.concat([payerName]) : names);
       const memberRows = [];
       for (const name of names) memberRows.push(await upsertMember(group.id, name));
       const payer = paidByOther ? await upsertMember(group.id, payerName) : null;
-      const otherShares = splitCents(amount - mine, memberRows.length);
+      const otherShares = sharesOfOthers(amount - mine, names, editing);
       const splits = memberRows.map((member, index) => ({ group_member_id:member.id, share_amount:otherShares[index] }));
       const updated = await db.rpc('update_shared_expense', {
         p_transaction_id:editing.id,
@@ -2272,6 +3102,11 @@ async function saveTransaction(event) {
         p_participant_splits:splits
       });
       if (updated.error) throw updated.error;
+      const usdValue = usdValueAfterEdit(editing, amount, editing.currency);
+      if ('usd_amount_snapshot' in usdValue) {
+        const snapshot = await db.from('transactions').update(usdValue).eq('id', editing.id);
+        if (snapshot.error) throw snapshot.error;
+      }
       await loadWorkspaceData();
       renderAll();
       closeModal();
@@ -2282,16 +3117,17 @@ async function saveTransaction(event) {
       let updates;
       if (transfer) updates = {
         description:title, occurred_at:date + 'T12:00:00', amount, currency:sourceAccount.currency,
-        source_account_id:sourceAccount.id, destination_account_id:destinationAccount.id,
+        source_account_id:sourceAccount.id, destination_account_id:destinationAccount.id, ...usdValueAfterEdit(editing, amount, sourceAccount.currency), ...arrival,
+        ...(mark !== dollarMark(editing) ? { category:mark || null } : {}),
         confirmed_at:new Date().toISOString()
       };
       else {
-        updates = { description:title, occurred_at:date + 'T12:00:00', amount, currency:account.currency, account_id:account.id, confirmed_at:new Date().toISOString() };
+        updates = { description:title, occurred_at:date + 'T12:00:00', amount, currency:account.currency, account_id:account.id, ...usdValueAfterEdit(editing, amount, account.currency), confirmed_at:new Date().toISOString() };
         if (type === 'personal_expense') updates.category = category;
         if (type === 'expense_refund') updates.category = category || 'Purchase refund';
-        if (type === 'income') updates.category = 'Income';
+        if (type === 'income') updates.category = document.getElementById('income-category').value || editing.category || null;
         if (type === 'balance_adjustment') {
-          updates.category = 'Balance adjustment';
+          updates.category = document.getElementById('adjustment-category').value;
           updates.adjustment_direction = document.getElementById('adjustment-direction').value;
         }
       }
@@ -2306,7 +3142,7 @@ async function saveTransaction(event) {
     if (transfer) {
       const result = await db.from('transactions').insert({
         type:'transfer', status:'posted', description:title, occurred_at:date + 'T12:00:00', amount,
-        currency:sourceAccount.currency, source_account_id:sourceAccount.id, destination_account_id:destinationAccount.id,
+        currency:sourceAccount.currency, source_account_id:sourceAccount.id, destination_account_id:destinationAccount.id, ...arrival, category:mark || null,
         capture_source:state.pendingReceipt ? 'receipt' : 'manual', confirmed_at:new Date().toISOString()
       }).select('id').single();
       if (result.error) throw result.error;
@@ -2319,7 +3155,7 @@ async function saveTransaction(event) {
       const payer = paidByOther ? await upsertMember(group.id, payerName) : null;
       const created = await db.from('transactions').insert({
         type:'shared_expense', status:'draft', description:title, occurred_at:date + 'T12:00:00', amount,
-        currency:account?.currency || 'USD', category, account_id:paidByOther ? null : account.id,
+        currency:entryCurrency(), category, account_id:paidByOther ? null : account.id,
         group_id:group.id, payer_member_id:payer?.id || null, capture_source:state.pendingReceipt ? 'receipt' : 'manual'
       }).select().single();
       if (created.error) throw created.error;
@@ -2343,9 +3179,9 @@ async function saveTransaction(event) {
       };
       if (type === 'personal_expense') row.category = category;
       if (type === 'expense_refund') row.category = category || 'Purchase refund';
-      if (type === 'income') row.category = 'Income';
+      if (type === 'income') row.category = document.getElementById('income-category').value || 'Other income';
       if (type === 'balance_adjustment') {
-        row.category = 'Balance adjustment';
+        row.category = document.getElementById('adjustment-category').value;
         row.adjustment_direction = document.getElementById('adjustment-direction').value;
       }
       const result = await db.from('transactions').insert(row).select('id').single();
@@ -2360,39 +3196,55 @@ async function saveTransaction(event) {
     closeModal();
     if (finishGuide) {
       try { await completeOnboarding(); }
-      catch (error) { showToast('Transaction saved. Reopen Help to finish setup.'); return; }
+      catch (error) { showToast('Transaction saved. Finish setup from your profile menu, under Setup guide.'); return; }
     }
-    showToast(shared ? 'Shared expense saved to Supabase.' : transfer ? 'Transfer saved to Supabase.' : 'Transaction saved to Supabase.');
+    showToast(shared ? 'Shared expense saved.' : transfer ? 'Transfer saved.' : 'Transaction saved.');
   } catch (error) { errorBox.textContent = error.message || 'Could not save this transaction.'; errorBox.classList.remove('hidden'); }
   finally { setBusy(button, false, submitLabel); }
 }
 
-document.getElementById('today-label').textContent = new Date().toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric', year:'numeric' }).toUpperCase();
+document.getElementById('today-label').textContent = new Date().toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric' });
 document.getElementById('auth-form').addEventListener('submit', beginAuthentication);
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
-  document.querySelectorAll('.install-button').forEach(button => button.classList.remove('hidden'));
+  document.querySelectorAll('.install-row').forEach(button => button.classList.remove('hidden'));
 });
 window.addEventListener('appinstalled', () => {
   installPrompt = null;
-  document.querySelectorAll('.install-button').forEach(button => button.classList.add('hidden'));
+  document.querySelectorAll('.install-row').forEach(button => button.classList.add('hidden'));
   showToast('Buddi was added to your home screen.');
 });
-document.querySelectorAll('.install-button').forEach(button => button.addEventListener('click', async () => {
-  if (!installPrompt) return;
+// Safari on iPhone and iPad never offers to install; the person adds the page from the Share menu.
+const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isAppleTouch && !navigator.standalone) document.querySelectorAll('.install-row').forEach(button => button.classList.remove('hidden'));
+document.querySelectorAll('.install-app').forEach(button => button.addEventListener('click', async () => {
+  if (!installPrompt) { showToast('In Safari, tap Share, then “Add to Home Screen”.'); return; }
   await installPrompt.prompt();
   await installPrompt.userChoice;
   installPrompt = null;
-  document.querySelectorAll('.install-button').forEach(item => item.classList.add('hidden'));
+  document.querySelectorAll('.install-row').forEach(item => item.classList.add('hidden'));
 }));
-document.getElementById('sign-out').addEventListener('click', async () => { await db.auth.signOut(); state.user = null; showAuth(); setAuthStep('email'); });
+document.getElementById('sign-out').addEventListener('click', async () => { await commitDelete(); await syncPreferences(); await db.auth.signOut(); state.user = null; showAuth(); setAuthStep('email'); });
 document.getElementById('auth-email').addEventListener('input', () => { if (state.authStep === 'code') setAuthStep('email'); });
 document.querySelectorAll('.nav-item,[data-view]').forEach(button => button.addEventListener('click', () => setView(button.dataset.view)));
 document.getElementById('mobile-menu').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('open'));
-document.getElementById('add-expense').addEventListener('click', () => openModal());
-document.getElementById('add-expense-transactions').addEventListener('click', () => openModal());
-document.getElementById('upload-history').addEventListener('click', () => document.getElementById('history-file').click());
+document.addEventListener('click', event => {
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar.classList.contains('open') && !sidebar.contains(event.target) && !event.target.closest('#mobile-menu')) sidebar.classList.remove('open');
+});
+// Selecting text in a field and releasing outside the form must not close it and lose what was typed.
+let pressedOn = null;
+document.addEventListener('pointerdown', event => { pressedOn = event.target; }, true);
+document.addEventListener('click', event => {
+  if (event.target.classList?.contains('modal-backdrop') && pressedOn && pressedOn !== event.target) event.stopPropagation();
+}, true);
+document.querySelectorAll('[data-quick-add]').forEach(button => button.addEventListener('click', () => {
+  if (button.dataset.quickAdd === 'bill') { openBill(); return; }
+  if (button.dataset.quickAdd === 'voice') { openModal(); toggleVoiceRecording(); return; }
+  openModal('personal_expense');
+  document.getElementById('description').focus();
+}));
 document.getElementById('history-file').addEventListener('change', event => {
   const file = event.target.files?.[0];
   if (file) previewHistoryFile(file);
@@ -2406,7 +3258,7 @@ document.getElementById('create-group').addEventListener('click', openGroupModal
 document.getElementById('close-group-modal').addEventListener('click', closeGroupModal);
 document.getElementById('cancel-group-modal').addEventListener('click', closeGroupModal);
 document.getElementById('group-modal').addEventListener('click', event => { if (event.target.id === 'group-modal') closeGroupModal(); });
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeModal(); closeGroupModal(); closeAccountModal(); closeSettlementModal(); closeBudgetModal(); closeHistoryPreview(); if (!document.getElementById('setup-modal').classList.contains('hidden')) skipSetup(); } });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeModal(); closeGroupModal(); closeAccountModal(); closeSettlementModal(); closeBudgetModal(); closeBudgetSettings(); closeHistoryPreview(); if (!document.getElementById('setup-modal').classList.contains('hidden')) skipSetup(); } });
 document.getElementById('group-form').addEventListener('submit', saveGroup);
 document.getElementById('setup-close').addEventListener('click', skipSetup);
 document.getElementById('setup-modal').addEventListener('click', event => {
@@ -2423,6 +3275,18 @@ document.getElementById('close-account-modal').addEventListener('click', closeAc
 document.getElementById('cancel-account-modal').addEventListener('click', closeAccountModal);
 document.getElementById('account-modal').addEventListener('click', event => { if (event.target.id === 'account-modal') closeAccountModal(); });
 document.getElementById('account-form').addEventListener('submit', saveAccount);
+document.getElementById('archive-account').addEventListener('click', archiveEditingAccount);
+document.getElementById('archived-accounts').addEventListener('click', async event => {
+  if (event.target.closest('[data-toggle-archived]')) { state.archivedOpen = !state.archivedOpen; renderArchivedAccounts(); return; }
+  const history = event.target.closest('[data-account-history]');
+  if (history) { openAccountHistory(history.dataset.accountHistory); return; }
+  const button = event.target.closest('[data-reactivate-account]');
+  const account = button && accountFor(button.dataset.reactivateAccount);
+  if (!account) return;
+  button.disabled = true;
+  try { await setAccountArchived(account, false); showToast(account.name + ' is active again, in ' + accountGroupName(account) + '.'); }
+  catch (error) { button.disabled = false; showToast(error.message || 'Could not reactivate this account.'); }
+});
 document.getElementById('create-account-group').addEventListener('click', createAccountGroup);
 document.getElementById('account-page-list').addEventListener('click', event => {
   const groupButton = event.target.closest('[data-toggle-account-group]');
@@ -2434,25 +3298,41 @@ document.getElementById('account-page-list').addEventListener('click', event => 
     renderAccounts();
     return;
   }
+  const rename = event.target.closest('[data-rename-account-group]');
+  if (rename) { renameAccountGroup(rename.dataset.renameAccountGroup); return; }
+  const removeGroup = event.target.closest('[data-delete-account-group]');
+  if (removeGroup) { askDeleteAccountGroup(removeGroup.dataset.deleteAccountGroup); return; }
   const button = event.target.closest('[data-edit-account]');
   if (button) openAccountModal(accountFor(button.dataset.editAccount));
 });
+document.getElementById('account-page-list').addEventListener('pointerdown', startGroupDrag);
+document.getElementById('account-page-list').addEventListener('keydown', moveGroupWithKeys);
+document.addEventListener('pointermove', moveGroupDrag);
+document.addEventListener('pointerup', endGroupDrag);
+document.addEventListener('pointercancel', endGroupDrag);
+document.getElementById('remove-account-confirm').addEventListener('click', removeAccounts);
+document.getElementById('new-account-currency').addEventListener('change', showSplitOffer);
+document.getElementById('remove-account-cancel').addEventListener('click', closeRemoveAccount);
+document.getElementById('remove-account-modal').addEventListener('click', event => { if (event.target.id === 'remove-account-modal') closeRemoveAccount(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeRemoveAccount(); closeRemoveGroup(); } });
+document.getElementById('remove-group-confirm').addEventListener('click', removeAccountGroup);
+document.getElementById('remove-group-cancel').addEventListener('click', closeRemoveGroup);
+document.getElementById('remove-group-modal').addEventListener('click', event => { if (event.target.id === 'remove-group-modal') closeRemoveGroup(); });
 document.getElementById('account-page-list').addEventListener('pointerdown', event => {
   if (event.pointerType !== 'touch') return;
   const accountHandle = event.target.closest('[data-drag-account]');
-  const groupHandle = event.target.closest('[data-drag-group]');
-  if (!accountHandle && !groupHandle) return;
+  if (!accountHandle) return;
   event.preventDefault();
   touchAccountDrag = {
-    drag:accountHandle ? { type:'account', id:accountHandle.dataset.dragAccount } : { type:'group', name:groupHandle.dataset.dragGroup },
-    handle:accountHandle || groupHandle,
+    drag:{ id:accountHandle.dataset.dragAccount },
+    handle:accountHandle,
     startX:event.clientX,
     startY:event.clientY,
     lastX:event.clientX,
     lastY:event.clientY,
     started:false
   };
-  try { (accountHandle || groupHandle).setPointerCapture(event.pointerId); } catch {}
+  try { accountHandle.setPointerCapture(event.pointerId); } catch {}
 });
 document.getElementById('account-page-list').addEventListener('pointermove', event => {
   if (!touchAccountDrag) return;
@@ -2464,12 +3344,40 @@ document.getElementById('account-page-list').addEventListener('pointermove', eve
   if (!touchAccountDrag.started) {
     touchAccountDrag.started = true;
     activeAccountDrag = touchAccountDrag.drag;
-    touchAccountDrag.handle.closest('.account-page-row,.account-page-group')?.classList.add('dragging');
+    touchAccountDrag.handle.closest('.account-page-row')?.classList.add('dragging');
   }
   trackTouchAccountDrop();
   updateAccountDragAutoScroll(event.clientY);
 });
+// Holding an account or a group title picks it up. A quick swipe, a scroll or a tap does what it always did.
+const HOLD_TO_MOVE = 380;
+let hold = null;
+const endHold = () => { clearTimeout(hold?.timer); hold = null; };
+function pickUp() {
+  const { row, bar, event } = hold;
+  hold = null;
+  window.getSelection()?.removeAllRanges();
+  try { navigator.vibrate?.(12); } catch {}
+  if (bar) { groupDrag = { section:bar.closest('[data-drop-group]'), pointer:event.pointerId, startX:event.clientX, startY:event.clientY, y:event.clientY, started:false }; bar.closest('[data-drop-group]').classList.add('dragging'); return; }
+  swipe = null;
+  touchAccountDrag = { drag:{ id:row.dataset.accountId }, handle:row, startX:event.clientX, startY:event.clientY, lastX:event.clientX, lastY:event.clientY, started:true };
+  activeAccountDrag = touchAccountDrag.drag;
+  row.classList.add('dragging');
+  try { row.setPointerCapture(event.pointerId); } catch {}
+}
+document.getElementById('account-page-list').addEventListener('pointerdown', event => {
+  endHold();
+  if (event.button || event.isPrimary === false || event.target.closest('[data-drag-account], [data-drag-group], .account-group-rename')) return;
+  const row = event.target.closest('.account-page-row'), bar = !row && event.pointerType === 'touch' && event.target.closest('.account-page-group-toolbar');
+  if (row || bar) hold = { row, bar, event, timer:setTimeout(pickUp, HOLD_TO_MOVE) };
+});
+document.addEventListener('pointermove', event => { if (hold && Math.hypot(event.clientX - hold.event.clientX, event.clientY - hold.event.clientY) > 8) endHold(); });
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { endHold(); if (groupDrag && !groupDrag.started) groupDrag.section.classList.remove('dragging'); }, true);
+// Once something is picked up, the finger moves it and not the page.
+document.addEventListener('touchmove', event => { if ((touchAccountDrag?.started || groupDrag) && event.cancelable) event.preventDefault(); }, { passive:false });
+document.getElementById('account-page-list').addEventListener('contextmenu', event => { if (hold || touchAccountDrag || groupDrag) event.preventDefault(); });
 function endTouchAccountDrag() {
+  if (touchAccountDrag?.started) swipedAt = Date.now(); // the click that ends the drag must not open the account
   stopAccountDragAutoScroll();
   touchAccountDrag = null;
   activeAccountDrag = null;
@@ -2487,14 +3395,9 @@ document.getElementById('account-page-list').addEventListener('pointercancel', (
 document.getElementById('account-page-list').addEventListener('dragstart', event => {
   if (touchAccountDrag) { event.preventDefault(); return; } // finger drags use the pointer handlers above
   const accountHandle = event.target.closest('[data-drag-account]');
-  const groupHandle = event.target.closest('[data-drag-group]');
-  if (accountHandle) {
-    activeAccountDrag = { type:'account', id:accountHandle.dataset.dragAccount };
-    accountHandle.closest('.account-page-row')?.classList.add('dragging');
-  } else if (groupHandle) {
-    activeAccountDrag = { type:'group', name:groupHandle.dataset.dragGroup };
-    groupHandle.closest('.account-page-group')?.classList.add('dragging');
-  } else return;
+  if (!accountHandle) return;
+  activeAccountDrag = { id:accountHandle.dataset.dragAccount };
+  accountHandle.closest('.account-page-row')?.classList.add('dragging');
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', JSON.stringify(activeAccountDrag));
@@ -2526,12 +3429,32 @@ document.getElementById('close-budget-modal').addEventListener('click', closeBud
 document.getElementById('cancel-budget-modal').addEventListener('click', closeBudgetModal);
 document.getElementById('budget-modal').addEventListener('click', event => { if (event.target.id === 'budget-modal') closeBudgetModal(); });
 document.getElementById('budget-form').addEventListener('submit', saveBudget);
-document.getElementById('budget-currency').addEventListener('change', () => refreshBudgetCategoryOptions(document.getElementById('budget-category').value));
+for (const id of ['budget-kind', 'budget-currency']) document.getElementById(id).addEventListener('change', () => refreshBudgetCategoryOptions(document.getElementById('budget-category').value));
+document.getElementById('budget-category').addEventListener('change', syncBudgetForm);
+document.getElementById('budget-limit').addEventListener('input', syncBudgetForm);
+for (const type of ['input', 'change']) document.getElementById('budget-months').addEventListener(type, syncBudgetForm);
+document.getElementById('budget-months').addEventListener('click', event => { if (event.target.closest('[data-remove-month]')) { event.target.closest('.budget-month-row').remove(); syncBudgetForm(); } });
+document.getElementById('add-budget-month').addEventListener('click', () => addBudgetMonthRow());
+document.getElementById('budget-prev').addEventListener('click', () => moveBudgetPeriod(-1));
+document.getElementById('budget-next').addEventListener('click', () => moveBudgetPeriod(1));
+document.getElementById('budget-now').addEventListener('click', () => { state.budgetPeriod.anchor = null; renderBudgets(); });
+document.getElementById('budget-year').addEventListener('click', async event => {
+  const button = event.target.closest('[data-budget-year]'), year = viewedYear();
+  if (!button) return;
+  if (button.dataset.budgetYear === 'edit') { openBudgetSettings(); return; }
+  button.disabled = true;
+  await (button.dataset.budgetYear === 'copy' ? copyBudgetYear(year) : dropBudgetYear(year));
+  button.disabled = false;
+});
+document.getElementById('budget-view-currency').addEventListener('change', event => { state.budgetCurrency = event.target.value; renderBudgets(); });
+document.querySelectorAll('[data-budget-unit]').forEach(button => button.addEventListener('click', () => { state.budgetPeriod.unit = button.dataset.budgetUnit; renderBudgets(); }));
 document.getElementById('budget-grid').addEventListener('click', event => {
   const edit = event.target.closest('[data-edit-budget]');
-  const remove = event.target.closest('[data-delete-budget]');
   if (edit) openBudgetModal(state.budgets.find(budget => budget.id === edit.dataset.editBudget));
-  if (remove) deleteBudget(remove.dataset.deleteBudget);
+  const plan = event.target.closest('[data-plan-category]');
+  const add = event.target.closest('[data-add-budget]');
+  if (plan) openBudgetModal(null, { kind:plan.dataset.planKind, category:plan.dataset.planCategory });
+  if (add) openBudgetModal(null, { kind:add.dataset.addBudget });
 });
 document.getElementById('close-history-preview').addEventListener('click', closeHistoryPreview);
 document.getElementById('dismiss-history-preview').addEventListener('click', closeHistoryPreview);
@@ -2594,19 +3517,36 @@ document.getElementById('settlement-modal').addEventListener('click', event => {
 document.getElementById('settlement-form').addEventListener('submit', saveSettlement);
 document.getElementById('entry-kind').addEventListener('change', event => setKind(event.target.value));
 document.getElementById('source-account').addEventListener('change', updateTransferDestinationOptions);
+document.getElementById('destination-account').addEventListener('change', syncReceivedAmount);
+document.getElementById('dollar-mark').addEventListener('change', () => { state.dollarMarkSet = true; });
+for (const id of ['amount', 'received-amount']) document.getElementById(id).addEventListener('input', syncReceivedAmount);
 document.getElementById('amount').addEventListener('input', updateSplitPreview);
 document.getElementById('friends').addEventListener('input', updateSplitPreview);
-document.getElementById('my-share').addEventListener('input', () => { state.myShareEdited = true; updateSplitPreview(); });
+document.getElementById('my-share').addEventListener('input', () => { state.myShareEdited = true; state.myShareAll = false; updateSplitPreview(); });
+document.getElementById('split-equally').addEventListener('click', () => { state.myShareEdited = false; state.myShareAll = false; updateSplitPreview(); });
 document.getElementById('shared-payer').addEventListener('change', () => { syncPayerFields(); updateSplitPreview(); });
 document.getElementById('payer-name').addEventListener('input', updateSplitPreview);
+for (const id of ['shared-currency', 'account']) document.getElementById(id).addEventListener('change', updateSplitPreview);
 document.getElementById('group-name').addEventListener('change', () => {
   const group = state.groups.find(item => item.name.toLowerCase() === document.getElementById('group-name').value.trim().toLowerCase());
   if (group?.members?.length && !document.getElementById('friends').value.trim()) document.getElementById('friends').value = group.members.map(member => member.display_name).join(', ');
-  state.myShareEdited = false;
+  state.myShareEdited = false; state.myShareAll = false;
   updateSplitPreview();
 });
 document.getElementById('expense-form').addEventListener('submit', saveTransaction);
-document.getElementById('receipt-file').addEventListener('change', event => {
+// Leaving a field can add or remove a hint above, which moves Save from under the finger before it lifts. That press still counts.
+document.querySelector('#expense-form button[type="submit"]').addEventListener('pointerdown', event => {
+  const button = event.currentTarget;
+  let clicked = false;
+  const seen = () => { clicked = true; };
+  button.addEventListener('click', seen, { once:true });
+  document.addEventListener('pointerup', up => setTimeout(() => {
+    button.removeEventListener('click', seen);
+    if (!clicked && !button.disabled && Math.hypot(up.clientX - event.clientX, up.clientY - event.clientY) < 8) button.click();
+  }, 40), { once:true });
+});
+for (const id of ['adjustment-category', 'adjustment-direction']) document.getElementById(id).addEventListener('change', syncLoanFields);
+for (const id of ['receipt-file', 'receipt-camera']) document.getElementById(id).addEventListener('change', event => {
   const file = event.target.files?.[0];
   if (!file) return;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
@@ -2621,6 +3561,55 @@ document.getElementById('receipt-file').addEventListener('change', event => {
   document.getElementById('receipt-file-name').textContent = file.name;
   document.getElementById('receipt-preview').classList.remove('hidden');
 });
+document.getElementById('undo-delete').addEventListener('click', undoDelete);
+document.getElementById('delete-transaction').addEventListener('click', () => { const id = state.editingTransactionId; closeModal(); deleteTransaction(id); });
+document.getElementById('delete-settlement').addEventListener('click', () => { const id = state.editingSettlementId; closeSettlementModal(); deleteTransaction(id); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') commitDelete(); });
+
+/* ---------- Swipe a record: left deletes, right edits (finger or mouse) ---------- */
+const SWIPE_DISTANCE = 90;
+let swipe = null, swipedAt = 0;
+document.addEventListener('pointerdown', event => {
+  const row = event.target.closest?.('[data-swipe]');
+  if (!row || event.button || event.isPrimary === false || event.target.closest('.account-drag-handle')) return; // the handle reorders
+  swipe = { row, id:row.dataset.swipe, x:event.clientX, y:event.clientY, pointer:event.pointerId, dx:0, active:false };
+});
+document.addEventListener('pointermove', event => {
+  if (!swipe || event.pointerId !== swipe.pointer) return;
+  const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+  if (!swipe.active) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // the page is scrolling
+    if (Math.abs(dx) < 10) return;
+    swipe.active = true;
+    swipe.row.classList.add('swiping');
+    window.getSelection()?.removeAllRanges();
+  }
+  event.preventDefault();
+  const canEdit = 'swipeEdit' in swipe.row.dataset;
+  swipe.dx = Math.max(-180, Math.min(canEdit ? 180 : 0, dx));
+  swipe.row.style.transform = 'translateX(' + swipe.dx + 'px)';
+  swipe.row.classList.toggle('swipe-ready', Math.abs(swipe.dx) >= SWIPE_DISTANCE);
+});
+function endSwipe(event) {
+  if (!swipe || event.pointerId !== swipe.pointer) return;
+  const { row, id, dx, active } = swipe;
+  swipe = null;
+  if (!active) return;
+  swipedAt = Date.now();
+  row.classList.remove('swiping', 'swipe-ready');
+  row.style.transform = '';
+  if (event.type === 'pointercancel') return;
+  const account = 'swipeAccount' in row.dataset;
+  if (account && dx <= -SWIPE_DISTANCE) askDeleteAccount(id);
+  else if (account && dx >= SWIPE_DISTANCE) openAccountModal(accountFor(id));
+  else if (dx <= -SWIPE_DISTANCE) deleteTransaction(id);
+  else if (dx >= SWIPE_DISTANCE) openTransactionEdit(id);
+}
+document.addEventListener('pointerup', endSwipe);
+document.addEventListener('pointercancel', endSwipe);
+document.addEventListener('dragstart', event => { if (event.target.closest?.('[data-swipe]') && !event.target.closest('.account-drag-handle')) event.preventDefault(); });
+// The click that ends a swipe must not also open the record.
+document.addEventListener('click', event => { if (Date.now() - swipedAt < 350 && !event.target.closest?.('#undo-bar')) { event.stopPropagation(); event.preventDefault(); } }, true);
 document.getElementById('remove-receipt').addEventListener('click', clearReceiptSelection);
 document.getElementById('read-receipt').addEventListener('click', readReceiptWithAi);
 for (const listId of ['recent-transactions', 'all-transactions']) document.getElementById(listId).addEventListener('click', event => {
@@ -2629,8 +3618,9 @@ for (const listId of ['recent-transactions', 'all-transactions']) document.getEl
   const edit = event.target.closest('[data-edit-transaction]');
   if (edit) openTransactionEdit(edit.dataset.editTransaction);
 });
-document.getElementById('transaction-search').addEventListener('input', renderTransactions);
-for (const id of ['filter-type', 'filter-currency', 'filter-start-date', 'filter-end-date']) document.getElementById(id).addEventListener('change', renderTransactions);
+document.getElementById('all-transactions').addEventListener('click', event => { if (event.target.closest('[data-more-transactions]')) { transactionsShown += TRANSACTIONS_PAGE; renderTransactions(); } });
+document.getElementById('transaction-search').addEventListener('input', refilterTransactions);
+for (const id of ['filter-type', 'filter-currency', 'filter-account', 'filter-start-date', 'filter-end-date']) document.getElementById(id).addEventListener('change', refilterTransactions);
 document.getElementById('transaction-filters-toggle').addEventListener('click', event => {
   const panel = document.getElementById('transaction-filters');
   const expanded = panel.classList.toggle('hidden') === false;
@@ -2640,101 +3630,406 @@ document.getElementById('clear-transaction-filters').addEventListener('click', (
   document.getElementById('transaction-search').value = '';
   document.getElementById('filter-type').value = 'all';
   document.getElementById('filter-currency').value = 'all';
+  document.getElementById('filter-account').value = 'all';
   document.getElementById('filter-start-date').value = '';
   document.getElementById('filter-end-date').value = '';
-  renderTransactions();
+  refilterTransactions();
 });
-document.getElementById('export-transactions').addEventListener('click', exportTransactionsCsv);
-document.getElementById('invite-friend').addEventListener('click', () => showToast('Add people while creating a group or recording a shared expense.'));
-document.getElementById('add-account-page').addEventListener('click', openAccountModal);
-document.getElementById('add-budget').addEventListener('click', () => openBudgetModal());
-document.getElementById('learn-more').addEventListener('click', () => showToast('One calm home for your money and your people.'));
-document.getElementById('search-toggle').addEventListener('click', () => { setView('transactions'); document.getElementById('transaction-search').focus(); });
+document.getElementById('add-account-page').addEventListener('click', () => openAccountModal());
+document.getElementById('budget-settings').addEventListener('click', openBudgetSettings);
+document.getElementById('delete-budget').addEventListener('click', () => deleteBudget(state.editingBudgetId));
+for (const id of ['close-budget-settings', 'cancel-budget-settings']) document.getElementById(id).addEventListener('click', closeBudgetSettings);
+document.getElementById('budget-settings-form').addEventListener('submit', saveBudgetSettings);
+document.getElementById('budget-settings-list').addEventListener('input', event => { if (event.target.matches('[data-plan-key]')) updateBudgetDraft(event.target); });
+document.getElementById('budget-settings-month').addEventListener('change', event => { budgetSettings.month = Number(event.target.value); renderBudgetSettings(); });
+document.getElementById('budget-settings-currency').addEventListener('change', event => { budgetSettings.currency = event.target.value; renderBudgetSettings(); });
+document.querySelectorAll('[data-settings-unit]').forEach(button => button.addEventListener('click', () => { budgetSettings.unit = button.dataset.settingsUnit; renderBudgetSettings(); }));
 document.getElementById('spend-currency').addEventListener('change', event => {
-  state.spendCurrency = event.target.value;
+  savePreferences({ spendCurrency:event.target.value });
   renderLegend();
 });
-document.getElementById('help-button').addEventListener('click', () => openSetup(0));
-async function suggestTransactionDraft() {
-  const button = document.getElementById('ai-draft-button');
-  const status = document.getElementById('voice-status');
-  const text = document.getElementById('description').value.trim();
-  if (text.length < 4) { status.textContent = 'Enter or dictate a transaction description first.'; document.getElementById('description').focus(); return; }
-  setBusy(button, true, 'Suggest fields');
-  status.textContent = 'Preparing a draft…';
+document.getElementById('menu-guide').addEventListener('click', () => openSetup(0));
+/* ---------- AI capture: voice or typed phrase -> editable draft ---------- */
+const AI_MAX_SECONDS = 30;
+const AI_WAIT_SECONDS = 45;
+const voiceCapture = { recorder:null, stream:null, timer:null, seconds:0, run:0 };
+const localToday = () => { const now = new Date(); return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+// choose (audio or manual) -> voice (listening, transcribing) -> review, or manual.
+function setEntryMode(mode) { document.getElementById('transaction-modal').dataset.entry = mode; }
+
+function setAiState(stateName, message) {
+  const titles = { idle:'Tell me the expense', waiting:'One moment', listening:'Listening…', analyzing:'Transcribing…', done:'You said', error:'That did not work', ask:'One question' };
+  document.getElementById('voice-title').textContent = titles[stateName] || titles.idle;
+  if (stateName !== 'done' && stateName !== 'ask') document.getElementById('voice-transcript').classList.add('hidden');
+  if (stateName !== 'ask') document.getElementById('voice-choices').classList.add('hidden');
+  const box = document.querySelector('.voice-entry');
+  box.dataset.state = stateName;
+  document.getElementById('voice-status').textContent = message;
+  const mic = document.getElementById('voice-button');
+  const recording = stateName === 'listening';
+  mic.innerHTML = icon(recording ? 'square' : 'mic');
+  mic.title = recording ? 'Stop and analyze' : 'Record';
+  mic.setAttribute('aria-label', recording ? 'Stop recording and analyze' : 'Record a transaction');
+  mic.disabled = stateName === 'analyzing' || stateName === 'waiting';
+}
+
+function releaseMicrophone() {
+  clearInterval(voiceCapture.timer);
+  voiceCapture.stream?.getTracks().forEach(track => track.stop());
+  voiceCapture.stream = null;
+  voiceCapture.recorder = null;
+}
+
+// Called when the form opens or closes: drop any recording or pending answer.
+function resetVoiceCapture() {
+  voiceCapture.run += 1;
+  if (voiceCapture.recorder) { voiceCapture.recorder.onstop = null; if (voiceCapture.recorder.state !== 'inactive') voiceCapture.recorder.stop(); }
+  releaseMicrophone();
+  document.querySelectorAll('.ai-filled').forEach(node => node.classList.remove('ai-filled'));
+  setAiState('idle', 'Tap the mic and say what you spent.');
+}
+
+function fillByAi(id, value, filled, name) {
+  const field = document.getElementById(id);
+  if (!field) return;
+  field.value = value;
+  field.dispatchEvent(new Event('input', { bubbles:true }));
+  field.dispatchEvent(new Event('change', { bubbles:true }));
+  (field.closest('label') || field).classList.add('ai-filled');
+  if (name && !filled.includes(name)) filled.push(name);
+}
+
+/* ---------- Debt payments said out loud ---------- */
+const spokenWords = text => searchable(String(text || '')).replace(/[^a-z0-9ñ]+/g, ' ').trim();
+const oneLetterApart = (a, b) => {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
+};
+// The account the phrase names, or nothing when no account, or more than one, fits.
+// The same bank said, heard or written in different ways ends up as one word.
+const ACCOUNT_ALIASES = [[/\b(b c p|be ce pe|bi si pi|vcp|bcb|bcp)\b/g, 'bcp'], [/\bbanco de credito( del peru)?\b/g, 'bcp'], [/\b(bank of america|bofa|boa|b of a)\b/g, 'bofa'], [/\b(b b v a|bbva)\b/g, 'bbva'], [/\befectivo\b/g, 'cash'], [/\binter ?bank\b/g, 'ibk'],
+  [/\b(debit card|tarjeta de debito)\b/g, ''], [/\b(credit card|tarjeta de credito|tarjeta|card)\b/g, 'tc'], [/\b(deposito a plazo( fijo)?|(term|time|fixed) deposit)\b/g, 'dp']];
+const accountWords = text => ACCOUNT_ALIASES.reduce((value, [pattern, word]) => value.replace(pattern, word), spokenWords(text)).replace(/ +/g, ' ').trim();
+const ACCOUNT_FILLER = new Set(['account', 'cuenta', 'bank', 'banco', 'the', 'del', 'de', 'la', 'el', 'and', 'in', 'en', 'my', 'mi', 'pen', 'usd', 'soles', 'sol', 'sols', 'solls', 'peruvian', 'dollar', 'dollars', 'dolares', 'us', 'a', 'to', 'of', 'y']);
+function namedAccount(draft, accounts) {
+  const said = accountWords(draft.transcript), hint = accountWords([draft.sourceAccountHint, draft.destinationAccountHint].join(' '));
+  // "to my BCP account", "con la tarjeta Chase": the words around an account count more than the rest of the phrase.
+  const near = accountWords([...said.matchAll(/ (?:my|mi|to|into|from|with|using|con|desde) ((?:[a-z0-9ñ]+ ?){1,5})/g)].map(match => match[1]).join(' '));
+  const words = [[hint, 8], [near, 4], [said, 1]].map(([text, weight]) => [new Set(text.split(' ')), weight]);
+  const score = account => {
+    const name = accountWords(account.name), parts = [...new Set(name.split(' '))].filter(word => word.length > 1 && !ACCOUNT_FILLER.has(word));
+    let points = 0;
+    for (const word of parts) points += Math.max(0, ...words.map(([set, weight]) => set.has(word) ? weight : 0));
+    if (points && parts.length > 1 && [hint, said].some(text => (' ' + text + ' ').includes(' ' + name + ' '))) points += 20;
+    return points;
+  };
+  const ranked = accounts.map(account => ({ account, score:score(account) })).filter(row => row.score).sort((a, b) => b.score - a.score);
+  // Only a word from elsewhere in the phrase ("groceries for the savings club") is not enough when it is ambiguous.
+  const best = ranked.filter(row => row.score === ranked[0].score).map(row => row.account);
+  if (best.length < 2) return best[0] || null;
+  if (ranked[0].score < 4) return null;
+  // Two accounts at that bank: the one said word for word, or else the one used most lately.
+  const exact = best.filter(account => accountWords(account.name).split(' ').every(word => ACCOUNT_FILLER.has(word) || [...words[2][0]].includes(word)));
+  return accountByUse(exact.length ? exact : best);
+}
+// The account the phrase names when Buddi has none like it, so it can say so instead of quietly using another.
+function unknownAccount(draft) {
+  if (namedAccount(draft, state.accounts)) return '';
+  const hint = [draft.destinationAccountHint, draft.sourceAccountHint].find(text => spokenWords(text)), spoken = String(draft.transcript || '').match(/\b(?:my|mi)\s+((?:[\p{L}\d]+\s+){1,3}?)(?:account|card)\b/iu)?.[1] || String(draft.transcript || '').match(/\b(?:cuenta|tarjeta)\s+(?:de\s+|del\s+)?([\p{Lu}][\p{L}\d]+)/u)?.[1];
+  const name = String(hint || spoken || '').trim();
+  return spokenWords(name).split(' ').some(word => word && !ACCOUNT_FILLER.has(word)) ? name : '';
+}
+function accountByUse(accounts) {
+  const last = new Map();
+  for (const tx of state.transactions) if (accounts.some(account => account.id === tx.accountId)) last.set(tx.accountId, (last.get(tx.accountId) || 0) + Math.pow(0.5, Math.max(0, Date.now() - Date.parse(tx.date)) / 2592e6));
+  return [...accounts].sort((a, b) => (last.get(b.id) || 0) - (last.get(a.id) || 0))[0];
+}
+// People whose name is in the text. A misheard letter still counts ("Jhon" for "John").
+function peopleIn(text, people) {
+  const words = spokenWords(text).split(' ');
+  const hits = people.filter(person => spokenWords(person.name).split(' ').some((part, index) => (index === 0 || part.length > 3) && part.length > 1 && words.some(word => oneLetterApart(part, word))));
+  const whole = hits.filter(person => (' ' + words.join(' ') + ' ').includes(' ' + spokenWords(person.name) + ' '));
+  return whole.length ? whole : hits;
+}
+// How a name sounds, roughly, in Spanish or English: "Jon" and "John" are both "jon".
+const nameSound = name => spokenWords(name).split(' ')[0].replace(/ph/g, 'f').replace(/ck|qu|k|q/g, 'k').replace(/c(?=[eiy])|z/g, 's').replace(/ch/g, 'x').replace(/c/g, 'k').replace(/g(?=[eiy])|^y/g, 'j').replace(/h/g, '')
+  .replace(/v/g, 'b').replace(/ea/g, 'e').replace(/ee|ie|ey|y$/g, 'i').replace(/(.)\1+/g, '$1');
+function soundsLike(heard, people) {
+  const sound = nameSound(heard);
+  if (sound.length < 3) return [];
+  const rank = person => { const other = nameSound(person.name); return other === sound ? 2 : other.length > 2 && oneLetterApart(other, sound) ? 1 : 0; };
+  return people.filter(rank).sort((a, b) => rank(b) - rank(a));
+}
+// "Jon" was John: the correction is kept, so it is asked once.
+const nameAlias = heard => (state.prefs.nameAliases || {})[spokenWords(heard)] || '';
+function rememberAlias(heard, name) {
+  const key = spokenWords(heard);
+  if (key && key !== spokenWords(name)) savePreferences({ nameAliases:{ ...state.prefs.nameAliases, [key]:name } });
+}
+// Recognises "Ana paid me what she owes me". Names of the people in Buddi are compared here and never sent to the AI.
+function debtPaymentIn(draft) {
+  const said = spokenWords((draft.transcript || '') + ' ' + (draft.description || ''));
+  const talksOfDebt = /\b(owe|owes|owed|debe|deben|debia|debian|debo|deuda|deudas|debt|settle|settled|paid me back|pay me back|pays me back|paid back|saldar|saldo su)\b/.test(said);
+  const declared = draft.transactionType === 'debt_payment';
+  if (!declared && !(talksOfDebt && ['income', 'personal_expense', 'unknown'].includes(draft.transactionType) && /\b(pay|pays|paid|pago|pague|payed|settled|cancelo|devolvio|devolvi|transfirio)\b/.test(said))) return null;
+  const direction = ['received', 'paid'].includes(draft.debtDirection) ? draft.debtDirection
+    : /\b(me|nos) (pago|devolvio|cancelo|transfirio)\b|\b(pay|pays|paid|payed) (me|us)\b/.test(said) ? 'received' : /\b(i|we) (paid|pay|payed)\b|\b(pague|devolvi)\b/.test(said) ? 'paid' : 'unknown';
+  const fits = state.friends.filter(friend => direction === 'unknown' || (direction === 'received') === (friend.balance > 0));
+  const everyone = state.members.filter(member => member.id && !member.is_owner).map(member => ({ memberId:member.id, name:member.display_name }));
+  const heard = draft.counterparty || '', alias = heard && !everyone.some(person => spokenWords(person.name) === spokenWords(heard)) ? nameAlias(heard) : '';
+  if (alias && everyone.some(person => person.name === alias)) draft = { ...draft, counterparty:alias };
+  const byName = people => { const named = draft.counterparty ? peopleIn(draft.counterparty, people) : []; return named.length ? named : peopleIn(draft.transcript, people); };
+  const debts = byName(fits), known = byName(everyone);
+  return { direction, debts, person:known[0]?.name || draft.counterparty || '', known:known.length > 0, heard, alike:known.length ? [] : soundsLike(heard, fits), fits, full:draft.fullDebt === true || !(Number(draft.amount) > 0) };
+}
+// Where money in this currency usually lands (or leaves from) lately. With no recent habit, the account that holds the most.
+function usualAccount(currency, incoming) {
+  const accounts = state.accounts.filter(account => account.currency === currency);
+  if (accounts.length < 2) return accounts.length ? { account:accounts[0], why:'your only ' + currency + ' account' } : null;
+  const kinds = incoming ? ['settlement_received', 'income'] : ['settlement_paid', 'personal_expense'], uses = new Map(), now = Date.now();
+  for (const tx of state.transactions) {
+    const days = (now - Date.parse(tx.date)) / 864e5;
+    if (days <= 90 && tx.status !== 'draft' && kinds.includes(tx.kind) && accounts.some(account => account.id === tx.accountId)) uses.set(tx.accountId, (uses.get(tx.accountId) || 0) + Math.pow(0.5, Math.max(0, days) / 30));
+  }
+  const habit = accounts.filter(account => uses.has(account.id)).sort((a, b) => uses.get(b.id) - uses.get(a.id))[0];
+  if (habit) return { account:habit, why:(incoming ? 'where your recent ' + currency + ' payments went' : 'the ' + currency + ' account you use most lately') };
+  return { account:[...accounts].sort((a, b) => accountBalance(b) - accountBalance(a))[0], why:'the ' + currency + ' account with the most money' };
+}
+function clearSettlementVoice() {
+  document.getElementById('settlement-voice').classList.add('hidden');
+  document.querySelectorAll('#settlement-form .ai-filled').forEach(node => node.classList.remove('ai-filled'));
+}
+// Opens the payment form filled in. Nothing is saved until the person confirms it.
+function openSpokenPayment(friend, draft, full) {
+  closeModal();
+  openSettlementModal(friend.memberId, friend.currency);
+  const notes = [], owed = money(Math.abs(friend.balance), friend.currency), mark = id => document.getElementById(id).closest('label')?.classList.add('ai-filled');
+  if (full) notes.push('This is everything ' + (friend.balance > 0 ? friend.name + ' owes you' : 'you owe ' + friend.name) + ': ' + owed + '.');
+  else {
+    document.getElementById('settlement-amount').value = Number(draft.amount).toFixed(2);
+    if (Number(draft.amount) - Math.abs(friend.balance) > 0.001) notes.push('You said ' + money(draft.amount, friend.currency) + ', but the debt is ' + owed + '. Correct the amount.');
+    else notes.push('The debt is ' + owed + '.');
+  }
+  mark('settlement-amount');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) { document.getElementById('settlement-date').value = draft.date; mark('settlement-date'); }
+  const account = namedAccount(draft, state.accounts.filter(item => item.currency === friend.currency));
+  if (account) { document.getElementById('settlement-account').value = account.id; mark('settlement-account'); }
+  else {
+    const other = namedAccount(draft, state.accounts);
+    const usual = usualAccount(friend.currency, friend.balance > 0), missing = other ? '' : unknownAccount(draft);
+    if (usual) { document.getElementById('settlement-account').value = usual.account.id; mark('settlement-account'); }
+    notes.push((other ? other.name + ' is in ' + other.currency + ' and this debt is in ' + friend.currency + '. ' : missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' : '') + (usual ? 'Buddi chose ' + usual.account.name + ', ' + usual.why + '. Change it if needed.' : 'Choose the account.'));
+  }
+  document.getElementById('settlement-voice-heard').textContent = draft.transcript ? '“' + draft.transcript + '”' : '';
+  document.getElementById('settlement-voice-note').textContent = notes.join(' ') + ' It is saved when you press Record payment.';
+  document.getElementById('settlement-voice').classList.remove('hidden');
+}
+// True when the phrase was a debt payment and this took care of it.
+function handleSpokenDebt(draft) {
+  const found = debtPaymentIn(draft);
+  if (!found) return false;
+  let choices = found.debts;
+  if (['USD', 'PEN'].includes(draft.currency) && choices.some(friend => friend.currency === draft.currency)) choices = choices.filter(friend => friend.currency === draft.currency);
+  if (choices.length === 1) { openSpokenPayment(choices[0], draft, found.full); return true; }
+  const box = document.getElementById('voice-choices'), transcript = document.getElementById('voice-transcript');
+  let question;
+  if (choices.length > 1) question = 'There is more than one balance that fits. Which one was paid? Record them one at a time.';
+  else if (found.alike.length) {
+    choices = found.alike;
+    question = 'Buddi heard “' + found.heard + '”. Did you mean ' + [...new Set(choices.map(friend => friend.name))].join(' or ') + '?';
+  } else {
+    choices = found.known ? [] : found.fits;
+    const nothing = found.direction === 'paid' ? 'You do not owe ' + found.person + ' anything in Buddi.' : found.direction === 'received' ? found.person + ' does not owe you anything in Buddi.' : 'There is no open balance with ' + found.person + ' in Buddi.';
+    question = (found.known ? nothing : (found.person ? 'Buddi does not know “' + found.person + '”.' : 'Buddi did not catch the name.') + (choices.length ? ' Who was it?' : ' There are no open balances to pay.')) + (found.known || !choices.length ? ' You can record it another way.' : '');
+  }
+  setEntryMode('voice');
+  setAiState('ask', question);
+  document.getElementById('modal-title').textContent = found.direction === 'received' ? 'Record money received' : found.direction === 'paid' ? 'Record a repayment' : 'Record a payment';
+  transcript.textContent = draft.transcript ? '“' + draft.transcript + '”' : '';
+  transcript.classList.toggle('hidden', !draft.transcript);
+  box.innerHTML = '';
+  const add = (label, detail, action) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.innerHTML = '<b>' + esc(label) + '</b>' + (detail ? '<small>' + esc(detail) + '</small>' : '');
+    button.addEventListener('click', action);
+    box.append(button);
+  };
+  const addDebt = friend => add(friend.name + ' · ' + money(Math.abs(friend.balance), friend.currency), (friend.balance > 0 ? 'Owes you' : 'You owe') + ' · ' + friend.note, () => {
+    if (!found.known && found.heard) rememberAlias(found.heard, friend.name);
+    openSpokenPayment(friend, draft, found.full);
+  });
+  choices.forEach(addDebt);
+  const rest = found.alike.length ? found.fits.filter(friend => !choices.includes(friend)) : [];
+  if (rest.length) add('Someone else', '', () => { box.innerHTML = ''; setAiState('ask', 'Who was it?'); rest.forEach(addDebt); addOther(); });
+  const kind = found.direction === 'paid' ? 'personal_expense' : 'income';
+  const addOther = () => add(kind === 'income' ? 'Record it as income' : 'Record it as an expense', '', () => {
+    const filled = applyAiDraft({ ...draft, transactionType:kind });
+    setAiState('done', 'Filled by AI: ' + filled.join(', ') + '. Check the fields below, then save.');
+    setEntryMode('review');
+  });
+  addOther();
+  box.classList.remove('hidden');
+  return true;
+}
+function applyAiDraft(draft) {
+  // A name that sounds exactly like someone already in Buddi is that person, not a new one.
+  const people = state.members.map(member => ({ name:member.display_name }));
+  const same = name => !name || people.some(person => spokenWords(person.name) === spokenWords(name)) ? name : nameAlias(name) || (new Set(soundsLike(name, people).filter(person => nameSound(person.name) === nameSound(name)).map(person => person.name)).size === 1 ? soundsLike(name, people)[0].name : name);
+  draft = { ...draft, participants:(draft.participants || []).map(same), payerName:same(draft.payerName) };
+  const filled = [];
+  document.querySelectorAll('.ai-filled').forEach(node => node.classList.remove('ai-filled'));
+  if (['personal_expense', 'income', 'transfer', 'balance_adjustment', 'shared_expense'].includes(draft.transactionType)) {
+    setKind(draft.transactionType);
+    fillByAi('entry-kind', draft.transactionType, filled, 'type');
+  }
+  if (draft.description) fillByAi('description', draft.description, filled, 'description');
+  if (Number(draft.amount) > 0) fillByAi('amount', draft.amount, filled, 'amount');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) fillByAi('date', draft.date, filled, 'date');
+  const category = [...document.getElementById('category').options].find(option => option.value === draft.category || option.text === draft.category);
+  if (category) fillByAi('category', category.value, filled, 'category');
+
+  if (draft.transactionType !== 'transfer') {
+    const known = draft.currency === 'USD' || draft.currency === 'PEN';
+    const options = [...document.getElementById('account').options].map(option => accountFor(option.value)).filter(account => account && (!known || account.currency === draft.currency));
+    const named = namedAccount(draft, options);
+    const current = accountFor(document.getElementById('account').value);
+    const usual = !named && known && draft.transactionType === 'income' ? usualAccount(draft.currency, true)?.account : null;
+    const chosen = named || usual || (!known || current?.currency === draft.currency ? null : options[0]);
+    if (chosen) fillByAi('account', chosen.id, filled, 'account');
+  }
+  if (draft.transactionType === 'transfer') {
+    const only = (hint, accounts) => hint ? namedAccount({ sourceAccountHint:hint, transcript:draft.transcript }, accounts) : null, spoken = ['USD', 'PEN'].includes(draft.currency) ? state.accounts.filter(account => account.currency === draft.currency) : state.accounts;
+    const source = only(draft.sourceAccountHint, spoken) || only(draft.sourceAccountHint, state.accounts);
+    if (source) fillByAi('source-account', source.id, filled, 'from account');
+    updateTransferDestinationOptions();
+    const targets = [...document.getElementById('destination-account').options].map(option => accountFor(option.value)).filter(Boolean), sameMoney = targets.filter(account => account.currency === accountFor(document.getElementById('source-account').value)?.currency);
+    const destination = only(draft.destinationAccountHint, sameMoney) || only(draft.destinationAccountHint, targets);
+    if (destination) fillByAi('destination-account', destination.id, filled, 'to account');
+  }
+  if (draft.transactionType === 'balance_adjustment' && ['increase', 'decrease'].includes(draft.adjustmentDirection)) fillByAi('adjustment-direction', draft.adjustmentDirection, filled, 'direction');
+  if (draft.transactionType === 'shared_expense') {
+    const mode = document.querySelector('[data-share-mode="' + (draft.groupName ? 'group' : 'person') + '"]');
+    mode?.click();
+    if (draft.groupName) {
+      fillByAi('group-name', draft.groupName, filled, 'group');
+      if (draft.participants?.length) fillByAi('friends', draft.participants.join(', '), filled, 'people');
+    } else if (draft.participants?.length) {
+      fillByAi(mode ? 'share-person' : 'friends', draft.participants.join(', '), filled, 'people');
+    }
+    if (draft.payer === 'someone_else') {
+      fillByAi('shared-payer', 'someone-else', filled, 'who paid');
+      if (draft.payerName) fillByAi('payer-name', draft.payerName, filled, 'who paid');
+    } else if (draft.payer === 'you') fillByAi('shared-payer', 'you', filled);
+    syncPayerFields();
+    if (draft.payer === 'someone_else' && ['USD', 'PEN'].includes(draft.currency)) fillByAi('shared-currency', draft.currency, filled, 'currency');
+    if (Number(draft.ownerShare) > 0) {
+      fillByAi('my-share', draft.ownerShare, filled, 'your share');
+      state.myShareEdited = true;
+    } else state.myShareEdited = false;
+    updateSplitPreview();
+  }
+  return filled;
+}
+
+async function requestAiDraft(payload) {
+  const run = ++voiceCapture.run;
+  setAiState('analyzing', 'AI is reading your audio and picking the fields.');
   try {
-    const result = await db.functions.invoke('parse-transaction', { body: { text } });
+    let waiting;
+    const result = await Promise.race([
+      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday() } }),
+      new Promise((_, reject) => { waiting = setTimeout(() => reject(new Error('The AI took more than ' + AI_WAIT_SECONDS + ' seconds to answer.')), AI_WAIT_SECONDS * 1000); }),
+    ]).finally(() => clearTimeout(waiting));
     if (result.error) {
-      let message = result.error.message || 'Could not prepare a draft. Complete the fields manually.';
+      let message = result.error.message || 'Could not prepare a draft.';
       try { message = (await result.error.context.json()).error || message; } catch {}
       throw new Error(message);
     }
+    if (run !== voiceCapture.run) return;
     const draft = result.data?.draft;
-    if (!draft) throw new Error('No draft was returned. Complete the fields manually.');
-    if (['personal_expense', 'income', 'transfer', 'balance_adjustment', 'shared_expense'].includes(draft.transactionType)) setKind(draft.transactionType);
-    if (draft.description) document.getElementById('description').value = draft.description;
-    if (Number(draft.amount) > 0) document.getElementById('amount').value = draft.amount;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) document.getElementById('date').value = draft.date;
-    if (draft.category && [...document.getElementById('category').options].some(option => option.value === draft.category || option.text === draft.category)) document.getElementById('category').value = draft.category;
-
-    if (draft.currency === 'USD' || draft.currency === 'PEN') {
-      const matchingAccount = state.accounts.find(account => account.currency === draft.currency);
-      if (matchingAccount && draft.transactionType !== 'transfer') document.getElementById('account').value = matchingAccount.id;
-    }
-    if (draft.transactionType === 'transfer') {
-      const source = state.accounts.find(account => account.name.toLowerCase() === (draft.sourceAccountHint || '').toLowerCase());
-      if (source) document.getElementById('source-account').value = source.id;
-      updateTransferDestinationOptions();
-      const destination = state.accounts.find(account => account.name.toLowerCase() === (draft.destinationAccountHint || '').toLowerCase() && account.currency === accountFor(document.getElementById('source-account').value)?.currency);
-      if (destination) document.getElementById('destination-account').value = destination.id;
-    }
-    if (draft.transactionType === 'balance_adjustment' && ['increase', 'decrease'].includes(draft.adjustmentDirection)) document.getElementById('adjustment-direction').value = draft.adjustmentDirection;
-    if (draft.transactionType === 'shared_expense') {
-      if (draft.groupName) document.getElementById('group-name').value = draft.groupName;
-      if (draft.participants?.length) document.getElementById('friends').value = draft.participants.join(', ');
-      if (draft.payer === 'someone_else') {
-        document.getElementById('shared-payer').value = 'someone-else';
-        if (draft.payerName) document.getElementById('payer-name').value = draft.payerName;
-      } else if (draft.payer === 'you') document.getElementById('shared-payer').value = 'you';
-      syncPayerFields();
-      if (Number(draft.ownerShare) > 0) {
-        document.getElementById('my-share').value = draft.ownerShare;
-        state.myShareEdited = true;
-      } else state.myShareEdited = false;
-      updateSplitPreview();
-    }
-    status.textContent = (draft.clarifyingQuestion ? draft.clarifyingQuestion + ' ' : '') + 'Draft filled in. Review every field before saving.';
+    if (!draft) throw new Error('No draft was returned.');
+    if (handleSpokenDebt(draft)) return;
+    const filled = applyAiDraft(draft);
+    const missing = unknownAccount(draft), picked = accountFor(document.getElementById('account').value);
+    const question = (missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' + (picked && draft.transactionType !== 'transfer' ? 'Buddi chose ' + picked.name + ' instead. ' : '') : '') + (draft.clarifyingQuestion ? draft.clarifyingQuestion + ' ' : '');
+    if (!filled.length) { setAiState('error', question + 'AI could not fill any field. Tap the mic to try again, or fill it by hand.'); return; }
+    setAiState('done', 'Filled by AI: ' + filled.join(', ') + '. ' + question + 'Check the fields below, then save.');
+    const transcript = document.getElementById('voice-transcript');
+    transcript.textContent = draft.transcript ? '“' + draft.transcript + '”' : '';
+    transcript.classList.toggle('hidden', !draft.transcript);
+    setEntryMode('review');
   } catch (error) {
-    status.textContent = error.message || 'Could not prepare a draft. Complete the fields manually.';
-  } finally { setBusy(button, false, 'Suggest fields'); }
+    if (run === voiceCapture.run) setAiState('error', (error.message || 'Could not prepare a draft.') + ' Tap the mic to try again, or fill it by hand.');
+  }
 }
-document.getElementById('ai-draft-button').addEventListener('click', suggestTransactionDraft);
-document.getElementById('voice-button').addEventListener('click', () => {
-  const status = document.getElementById('voice-status');
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) { status.textContent = 'Voice input is not supported in this browser. Type your expense instead.'; return; }
-  const recognition = new Recognition();
-  recognition.lang = navigator.language?.toLowerCase().startsWith('es') ? 'es-ES' : 'en-US';
-  recognition.interimResults = false;
-  status.textContent = 'Listening…';
-  recognition.onresult = event => {
-    const phrase = event.results[0][0].transcript;
-    status.textContent = 'Captured. Tap Suggest fields to prepare an editable draft.';
-    document.getElementById('description').value = phrase;
-    updateSplitPreview();
+
+async function toggleVoiceRecording() {
+  if (voiceCapture.recorder) { if (voiceCapture.recorder.state === 'recording') voiceCapture.recorder.stop(); return; }
+  setEntryMode('voice');
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setAiState('error', 'This browser cannot record audio. Fill it by hand.'); return; }
+  const run = ++voiceCapture.run;
+  setAiState('waiting', 'Allow the microphone if the browser asks.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio:true }); }
+  catch { if (run === voiceCapture.run) setAiState('error', 'Buddi cannot use the microphone. Allow it in the browser’s address bar and try again.'); return; }
+  if (run !== voiceCapture.run) { stream.getTracks().forEach(track => track.stop()); return; }
+  const chunks = [];
+  const recorder = new MediaRecorder(stream);
+  Object.assign(voiceCapture, { recorder, stream, seconds:0 });
+  recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+  recorder.onstop = async () => {
+    const seconds = voiceCapture.seconds;
+    releaseMicrophone();
+    const blob = new Blob(chunks, { type:recorder.mimeType });
+    if (!blob.size) { setAiState('error', 'Nothing was recorded. Try again.'); return; }
+    const audio = await blobToBase64(blob);
+    if (run !== voiceCapture.run) return;
+    const type = (recorder.mimeType || 'audio/webm').split(';')[0];
+    requestAiDraft({ audio, mimeType: type === 'audio/mp4' ? 'audio/m4a' : type, seconds });
   };
-  recognition.onerror = () => { status.textContent = 'Could not hear that clearly. Please type the details.'; };
-  recognition.start();
+  recorder.start();
+  const tick = () => setAiState('listening', voiceCapture.seconds + 's. Tap the square when you finish.');
+  tick();
+  voiceCapture.timer = setInterval(() => {
+    voiceCapture.seconds += 1;
+    if (voiceCapture.seconds >= AI_MAX_SECONDS) recorder.stop(); else tick();
+  }, 1000);
+}
+
+document.getElementById('choose-voice').addEventListener('click', toggleVoiceRecording);
+document.getElementById('entry-to-voice').addEventListener('click', toggleVoiceRecording);
+for (const id of ['choose-manual', 'voice-to-manual']) document.getElementById(id).addEventListener('click', () => {
+  resetVoiceCapture();
+  setEntryMode('manual');
+  document.getElementById('description').focus();
 });
+document.getElementById('voice-button').addEventListener('click', toggleVoiceRecording);
+// A field the person edits is no longer "filled by AI".
+for (const type of ['input', 'change']) document.getElementById('expense-form').addEventListener(type, event => { if (event.isTrusted) event.target.closest('.ai-filled')?.classList.remove('ai-filled'); });
 
 (async function initialize() {
   showAuth();
   setAuthStep('email');
+  if (window.buddiIsLocal) {
+    document.getElementById('auth-eyebrow').textContent = 'LOCAL DEVELOPMENT';
+    document.getElementById('auth-footnote').textContent = 'Local only. No email leaves your computer.';
+    document.getElementById('data-location').textContent = 'Local development · Data saved in your local Supabase database';
+  }
+  if (!db) {
+    document.getElementById('auth-submit').disabled = true;
+    showAuthError('Buddi is not connected online yet. For now it only works on the owner’s computer.');
+    return;
+  }
   try {
     const result = await db.auth.getSession();
     if (result.error) throw result.error;
     if (result.data.session) await openWorkspace(result.data.session);
   } catch (error) {
-    showAuthError('Supabase local is unavailable. Start it with “supabase start” and refresh. ' + (error.message || ''));
+    showAuthError((window.buddiIsLocal ? 'Supabase local is unavailable. Start it with “supabase start” and refresh. ' : 'Buddi could not connect. Check your internet and refresh. ') + (error.message || ''));
   }
 })();

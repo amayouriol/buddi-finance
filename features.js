@@ -841,6 +841,88 @@
     if (button) setView(button.dataset.insightView);
   });
 
+  /* ---------- Subscriptions: payments that repeat every month ---------- */
+  // Found in the ledger, never written to it. A payment counts when it comes about once a month for a similar amount.
+  const knownSubscriptions = /\b(spotify|netflix|entel|claro|movistar|bitel|google fi|mint mobile|t-?mobile|verizon|claude|chatgpt|openai|gemini|linkedin|icloud|apple music|apple tv|google one|google storage|youtube premium|disney|hbo|prime video|amazon prime|crunchyroll|notion|canva|adobe|dropbox|duolingo|audible|patreon|gym|gimnasio|smart ?fit|internet|wifi)\b/;
+  const monthWords = /\b(january|february|march|april|may|june|july|august|september|october|november|december|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/g;
+  const subscriptionName = title => searchable(String(title || '')).replace(monthWords, ' ').replace(/[\d/#.,;:()-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const subDays = (from, to) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000);
+  const middle = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+  function findSubscriptions(transactions, today = localIso()) {
+    const groups = new Map();
+    for (const tx of transactions) {
+      if (tx.status === 'draft' || !['personal_expense', 'shared'].includes(tx.kind) || txDay(tx) > today) continue;
+      const amount = personalSpend(tx), name = subscriptionName(tx.title);
+      if (!(amount > 0) || name.length < 2) continue;
+      const key = name + '|' + tx.currency;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ tx, amount, day:txDay(tx) });
+    }
+    const found = [];
+    for (const [key, all] of groups) {
+      const known = knownSubscriptions.test(key);
+      all.sort((a, b) => a.day.localeCompare(b.day));
+      // The current run: from the last payment back, until more than two months pass without one.
+      let start = all.length - 1;
+      while (start > 0 && subDays(all[start - 1].day, all[start].day) <= 75) start--;
+      const run = all.slice(start), months = new Set(run.map(row => monthKey(row.day))).size;
+      if (months < (known ? 2 : 3) || run.length > months * (known ? 1.5 : 1.25)) continue;
+      const steps = run.slice(1).map((row, index) => ({ gap:subDays(run[index].day, row.day), ratio:row.amount / run[index].amount }));
+      const similar = steps.filter(step => step.ratio > 0.8 && step.ratio < 1.25).length / steps.length;
+      const monthly = steps.filter(step => step.gap >= 24 && step.gap <= 38).length / steps.length;
+      const last = run[run.length - 1], quiet = subDays(last.day, today);
+      // A favourite restaurant can look monthly; food only counts when the name is a known service.
+      if (!known && (similar < 0.7 || monthly < 0.6 || ['Groceries', 'Eating Out'].includes(last.tx.category))) continue;
+      found.push({ key, title:last.tx.title, tx:last.tx, currency:last.tx.currency, amount:last.amount, since:run[0].day, last:last.day, months, known,
+        source:last.tx.account ? last.tx.account : last.tx.kind === 'shared' && last.tx.payerName ? 'paid by ' + last.tx.payerName : '', usual:middle(run.map(row => row.amount)),
+        status:quiet <= 45 ? 'active' : quiet <= 100 ? 'check' : 'ended' });
+    }
+    const order = { active:0, check:1, ended:2 };
+    return found.sort((a, b) => order[a.status] - order[b.status] || (a.status === 'ended' ? b.last.localeCompare(a.last) : a.title.localeCompare(b.title)));
+  }
+  let endedOpen = false;
+  function renderSubscriptions() {
+    const panel = document.getElementById('subscriptions-panel');
+    if (!panel) return;
+    const hidden = new Set(state.prefs.notSubscriptions || []);
+    const all = findSubscriptions(state.transactions), rows = all.filter(item => !hidden.has(item.key));
+    // Old ones stay for a year and a half; before that they are history, not news.
+    const recent = rows.filter(item => subDays(item.last, localIso()) <= 550), out = all.length - rows.length;
+    panel.classList.toggle('hidden', !recent.length && !out);
+    if (!recent.length && !out) return;
+    const shortDay = day => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', ...(day.slice(0, 4) === localIso().slice(0, 4) ? {} : { year:'numeric' }) });
+    const since = day => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month:'short', year:'numeric' });
+    const line = item => '<li class="sub-row is-' + item.status + '">' + iconTile(item.tx, 'transaction-icon') +
+      '<div class="sub-copy"><button type="button" class="row-title" data-sub-open="' + esc(item.key) + '">' + esc(item.title) + '</button><small>' + (item.status === 'ended' ? since(item.since) + ' to ' + since(item.last) : 'Since ' + since(item.since)) + (item.source ? ' · ' + esc(item.source) : '') + '</small>' +
+      '<small class="sub-status">' + (item.status === 'active' ? 'Active · last paid ' + shortDay(item.last) : item.status === 'check' ? 'No payment since ' + shortDay(item.last) + '. Still active?' : 'Last paid ' + shortDay(item.last)) + '</small></div>' +
+      '<div class="sub-amount"><strong>' + money(item.amount, item.currency) + '</strong><button type="button" class="text-link" data-sub-hide="' + esc(item.key) + '" aria-label="Hide ' + esc(item.title) + ' from this list">Hide</button></div></li>';
+    const live = recent.filter(item => item.status !== 'ended'), ended = recent.filter(item => item.status === 'ended');
+    const active = live.filter(item => item.status === 'active'), totals = new Map(), convert = viewRate() ? intoCurrency(state.mainCurrency) : null;
+    for (const item of active) { const currency = convert ? state.mainCurrency : item.currency; totals.set(currency, (totals.get(currency) || 0) + (convert ? convert(item.amount, item.currency) : item.amount)); }
+    document.getElementById('subscriptions-caption').textContent = active.length ? active.length + ' active · about ' + [...totals].sort((a, b) => mainFirst(a[0], b[0])).map(([currency, amount]) => money(amount, currency)).join(' + ') + ' a month' : 'None paid in the last 45 days.';
+    document.getElementById('subscriptions-list').innerHTML = (live.length ? '<ul class="sub-list">' + live.map(line).join('') + '</ul>' : '') +
+      (ended.length && endedOpen ? '<h3 class="sub-ended">No longer paid</h3><ul class="sub-list">' + ended.map(line).join('') + '</ul>' : '') +
+      '<div class="sub-foot">' + (ended.length ? '<button type="button" class="text-link" data-sub-ended aria-expanded="' + endedOpen + '">' + (endedOpen ? 'Hide the ones you no longer pay' : 'See ' + ended.length + ' you no longer pay') + '</button>' : '') +
+      (out ? '<button type="button" class="text-link" data-sub-restore>Show ' + out + ' you hid</button>' : '') + '</div>';
+  }
+  document.getElementById('subscriptions-list').addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { subOpen, subHide, subEnded, subRestore } = button.dataset;
+    if (subHide !== undefined) savePreferences({ notSubscriptions:[...new Set([...(state.prefs.notSubscriptions || []), subHide])] });
+    else if (subRestore !== undefined) savePreferences({ notSubscriptions:[] });
+    else if (subEnded !== undefined) endedOpen = !endedOpen;
+    else if (subOpen !== undefined) {
+      document.getElementById('clear-transaction-filters').click();
+      document.getElementById('transaction-search').value = button.textContent;
+      document.getElementById('filter-currency').value = subOpen.split('|').pop();
+      setView('transactions');
+      refilterTransactions();
+      return;
+    } else return;
+    renderSubscriptions();
+  });
+
   /* ---------- Buddy Chat: answers about your own ledger ---------- */
   // Read-only and fully local: questions are matched with rules and answered from the same
   // calculations the screens use. Nothing is sent anywhere and nothing is saved.
@@ -1910,7 +1992,7 @@
 
   /* ---------- Hooks into app.js ---------- */
   const baseRenderSummary = renderSummary;
-  renderSummary = function () { baseRenderSummary.apply(this, arguments); renderGreeting(); if (!budgetCurrencies().includes(state.prefs.dailyCurrency)) dailyCurrency = null; else dailyCurrency = state.prefs.dailyCurrency; renderConvertedTotals(); renderRateBar(); renderYearNotice(); renderDailyBudget(); renderDailyBoard(); renderSettings(); renderTrend(); renderExchange(); renderInsights(); syncCategoryOptions(); };
+  renderSummary = function () { baseRenderSummary.apply(this, arguments); renderGreeting(); if (!budgetCurrencies().includes(state.prefs.dailyCurrency)) dailyCurrency = null; else dailyCurrency = state.prefs.dailyCurrency; renderConvertedTotals(); renderRateBar(); renderYearNotice(); renderDailyBudget(); renderDailyBoard(); renderSettings(); renderTrend(); renderExchange(); renderInsights(); renderSubscriptions(); syncCategoryOptions(); };
   const baseSetView = setView;
   setView = function (view) {
     baseSetView(view);
@@ -1954,5 +2036,5 @@
   });
 
   renderGreeting();
-  if (state.user && state.accounts.length) { syncCategoryOptions(); renderDailyBudget(); renderDailyBoard(); renderFriends(); renderLegend(); renderTrend(); renderExchange(); renderInsights(); }
+  if (state.user && state.accounts.length) { syncCategoryOptions(); renderDailyBudget(); renderDailyBoard(); renderFriends(); renderLegend(); renderTrend(); renderExchange(); renderInsights(); renderSubscriptions(); }
 })();

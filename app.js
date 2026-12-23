@@ -3844,6 +3844,7 @@ function releaseMicrophone() {
 
 // Called when the form opens or closes: drop any recording or pending answer.
 function resetVoiceCapture() {
+  wholeBalance = null;
   voiceCapture.run += 1;
   if (voiceCapture.recorder) { voiceCapture.recorder.onstop = null; if (voiceCapture.recorder.state !== 'inactive') voiceCapture.recorder.stop(); }
   releaseMicrophone();
@@ -4037,7 +4038,29 @@ function handleSpokenDebt(draft) {
   box.classList.remove('hidden');
   return true;
 }
+// "I moved all the money in BCP": the balance is worked out here, from the records in Buddi, and never sent to the AI.
+function saysWholeBalance(transcript, transfer) {
+  const said = spokenWords(transcript);
+  if (/\b(casi todo|casi toda|todo menos|toda menos|todo excepto|todo salvo|menos|excepto|mitad|parte|almost all|almost everything|nearly all|all but|everything but|except|half|part of)\b/.test(said)) return false;
+  if (/\btod[oa]s? (?:(?:el|la|los|las|mi|mis) )?(?:saldo|dinero|plata|balance|monto|fondos|efectivo|soles|dolares)\b/.test(said)) return true;
+  if (/\btodo lo que (?:(?:me|yo) )?(?:tengo|tenia|hay|habia|queda|quedaba|quedo)\b/.test(said)) return true;
+  if (/\b(?:saldo|balance) (?:completo|total|entero)\b|\b(?:whole|entire|full|total) balance\b/.test(said)) return true;
+  if (/\ball (?:of )?(?:(?:the|my) )?(?:money|balance|funds|cash|soles|dollars)\b|\b(?:everything|all) (?:that )?(?:i have|i had|is left|was left|there is|there was)\b/.test(said)) return true;
+  return transfer && /\btodo(?= (?:de|desde|del|a|al|en|hoy|ayer)\b|$)|\beverything(?= (?:from|in|to|out|today|yesterday)\b|$)|\ball of it\b|\b(?:vacie|vaciar|vacio|emptied|empty)\b/.test(said);
+}
+let wholeBalance = null; // { accountId, amount } while the amount is still the one Buddi put
+function fillWholeBalance(draft, account, filled) {
+  wholeBalance = null;
+  if (Number(draft.amount) > 0 || !saysWholeBalance(draft.transcript, draft.transactionType === 'transfer')) return '';
+  if (!account) return 'You said all of it. Choose the account it left and write the amount. ';
+  const amount = Math.round(accountBalance(account) * 100) / 100;
+  if (!(amount > 0)) return account.name + ' has ' + money(amount, account.currency) + ' in Buddi, so there is no balance to use. Write the amount yourself. ';
+  fillByAi('amount', amount.toFixed(2), filled, 'amount');
+  wholeBalance = { accountId:account.id, amount:amount.toFixed(2) };
+  return 'The amount is everything ' + account.name + ' has in Buddi now, ' + money(amount, account.currency) + '. ';
+}
 function applyAiDraft(draft) {
+  let from = wholeBalance = null;
   // A name that sounds exactly like someone already in Buddi is that person, not a new one.
   const people = state.members.map(member => ({ name:member.display_name }));
   const same = name => !name || people.some(person => spokenWords(person.name) === spokenWords(name)) ? name : nameAlias(name) || (new Set(soundsLike(name, people).filter(person => nameSound(person.name) === nameSound(name)).map(person => person.name)).size === 1 ? soundsLike(name, people)[0].name : name);
@@ -4062,16 +4085,19 @@ function applyAiDraft(draft) {
     const usual = !named && known && draft.transactionType === 'income' ? usualAccount(draft.currency, true)?.account : null;
     const chosen = named || usual || (!known || current?.currency === draft.currency ? null : options[0]);
     if (chosen) fillByAi('account', chosen.id, filled, 'account');
+    from = named;
   }
   if (draft.transactionType === 'transfer') {
     const only = (hint, accounts) => hint ? namedAccount({ sourceAccountHint:hint, transcript:draft.transcript }, accounts) : null, spoken = ['USD', 'PEN'].includes(draft.currency) ? state.accounts.filter(account => account.currency === draft.currency) : state.accounts;
     const source = only(draft.sourceAccountHint, spoken) || only(draft.sourceAccountHint, state.accounts);
     if (source) fillByAi('source-account', source.id, filled, 'from account');
+    from = source;
     updateTransferDestinationOptions();
     const targets = [...document.getElementById('destination-account').options].map(option => accountFor(option.value)).filter(Boolean), sameMoney = targets.filter(account => account.currency === accountFor(document.getElementById('source-account').value)?.currency);
     const destination = only(draft.destinationAccountHint, sameMoney) || only(draft.destinationAccountHint, targets);
     if (destination) fillByAi('destination-account', destination.id, filled, 'to account');
   }
+  filled.note = ['transfer', 'personal_expense'].includes(draft.transactionType) ? fillWholeBalance(draft, from, filled) : '';
   if (draft.transactionType === 'balance_adjustment' && ['increase', 'decrease'].includes(draft.adjustmentDirection)) fillByAi('adjustment-direction', draft.adjustmentDirection, filled, 'direction');
   if (draft.transactionType === 'shared_expense') {
     const mode = document.querySelector('[data-share-mode="' + (draft.groupName ? 'group' : 'person') + '"]');
@@ -4117,7 +4143,7 @@ async function requestAiDraft(payload) {
     if (handleSpokenDebt(draft)) return;
     const filled = applyAiDraft(draft);
     const missing = unknownAccount(draft), picked = accountFor(document.getElementById('account').value);
-    const question = (missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' + (picked && draft.transactionType !== 'transfer' ? 'Buddi chose ' + picked.name + ' instead. ' : '') : '') + (draft.clarifyingQuestion ? draft.clarifyingQuestion + ' ' : '');
+    const question = (missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' + (picked && draft.transactionType !== 'transfer' ? 'Buddi chose ' + picked.name + ' instead. ' : '') : '') + (filled.note || '') + (draft.clarifyingQuestion && !(filled.note && /amount|how much|monto|cu[aá]nto/i.test(draft.clarifyingQuestion)) ? draft.clarifyingQuestion + ' ' : '');
     if (!filled.length) { setAiState('error', question + 'AI could not fill any field. Tap the mic to try again, or fill it by hand.'); return; }
     setAiState('done', 'Filled by AI: ' + filled.join(', ') + '. ' + question + 'Check the fields below, then save.');
     const transcript = document.getElementById('voice-transcript');
@@ -4162,6 +4188,18 @@ async function toggleVoiceRecording() {
   }, 1000);
 }
 
+// Another account chosen after "all of it": the amount follows, unless the person already changed it.
+for (const id of ['source-account', 'account']) document.getElementById(id).addEventListener('change', event => {
+  const field = document.getElementById('amount'), kind = document.getElementById('entry-kind').value;
+  if (!wholeBalance || field.value !== wholeBalance.amount || (kind === 'transfer') !== (id === 'source-account')) return;
+  const account = accountFor(event.target.value);
+  if (!account || account.id === wholeBalance.accountId) return;
+  const amount = Math.max(0, Math.round(accountBalance(account) * 100) / 100);
+  field.value = amount ? amount.toFixed(2) : '';
+  field.dispatchEvent(new Event('input', { bubbles:true }));
+  wholeBalance = amount ? { accountId:account.id, amount:amount.toFixed(2) } : null;
+  setAiState('done', amount ? 'The amount is now everything ' + account.name + ' has in Buddi, ' + money(amount, account.currency) + '. Check the fields below, then save.' : account.name + ' has no balance to use in Buddi. Write the amount yourself.');
+});
 document.getElementById('choose-voice').addEventListener('click', toggleVoiceRecording);
 document.getElementById('entry-to-voice').addEventListener('click', toggleVoiceRecording);
 for (const id of ['choose-manual', 'voice-to-manual']) document.getElementById(id).addEventListener('click', () => {

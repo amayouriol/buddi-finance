@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261222-types" />
+    <link rel="stylesheet" href="styles.css?v=20261222-worth" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -73,7 +73,7 @@
           <div class="content-grid">
             <div class="left-column">
               <div class="summary-grid">
-                <article class="summary-card balance-card" role="link" tabindex="0" data-card-view="accounts"><div class="card-topline"><span>Total balance</span><span class="card-arrow" aria-hidden="true">↗</span></div><div class="summary-value" id="total-balance">US$&nbsp;0.00</div><div class="card-foot"><span id="balance-note">Shown in each account currency</span><div class="balance-mini-chart"></div></div></article>
+                <article class="summary-card balance-card" role="link" tabindex="0" data-card-view="accounts"><div class="card-topline"><span>Everything you have</span><span class="card-arrow" aria-hidden="true">↗</span></div><div class="summary-value" id="total-balance">US$&nbsp;0.00</div><div class="card-foot"><span id="balance-note">Shown in each account currency</span><div class="balance-mini-chart"></div></div></article>
                 <article class="summary-card owe-card" role="link" tabindex="0" data-card-view="shared"><div class="card-topline"><span id="owed-title">Friends owe you</span><span class="card-arrow" aria-hidden="true">↗</span></div><div class="summary-value" id="owed-total">US$&nbsp;0.00</div><div class="card-foot"><span id="owed-caption">No outstanding group balances</span></div></article>
               </div>
             <section class="panel transactions-panel">
@@ -149,7 +149,7 @@
           <div class="form-row"><label class="field-label">Amount<input name="amount" id="amount" type="number" min="0.01" step="0.01" placeholder="0.00" required /></label><label class="field-label">Date<input name="date" id="date" type="date" required /></label></div>
           <div class="form-row"><label class="field-label" id="category-field">Category<select name="category" id="category"><option>Groceries</option><option>Eating Out</option><option>Transport</option><option>House</option><option>Fun</option><option>Life style</option><option>Utilities</option><option>Other expense</option></select><small class="field-hint hidden" id="category-auto">Chosen from the name. Change it if needed.</small></label><label class="field-label hidden" id="income-category-field">Income source<select id="income-category"></select></label><label class="field-label" id="account-field">Paid from<select name="account" id="account" required></select></label></div>
           <div class="hidden" id="transfer-fields"><div class="form-row"><label class="field-label">From account<select id="source-account" required></select></label><label class="field-label">To account<select id="destination-account" required></select></label></div><label class="field-label hidden" id="received-field">Amount received<input id="received-amount" type="number" min="0.01" step="0.01" placeholder="0.00" /></label><small class="field-hint adjustment-hint" id="transfer-help">Transfers must use accounts in the same currency.</small><label class="mark-field hidden" id="dollar-mark-field"><input type="checkbox" id="dollar-mark" /><span><b id="dollar-mark-label">This is a dollar purchase</b><small>Marks it so you can follow your exchanges. Amounts and balances stay the same.</small></span></label></div>
-          <div class="hidden" id="adjustment-fields"><div class="form-row"><label class="field-label">Reason<select id="adjustment-category"><option value="Balance adjustment">Balance correction</option><option value="Loan">Loan</option></select></label><label class="field-label">Balance change<select id="adjustment-direction"><option value="increase">Increase the account balance</option><option value="decrease">Decrease the account balance</option></select></label></div><small class="field-hint adjustment-hint">These change the account balance, not income or spending. Loan money you receive increases it.</small></div>
+          <div class="hidden" id="adjustment-fields"><div class="form-row"><label class="field-label">Reason<select id="adjustment-category"><option value="Balance adjustment">Balance correction</option><option value="Loan">Loan</option></select></label><label class="field-label">Balance change<select id="adjustment-direction"><option value="increase">Increase the account balance</option><option value="decrease">Decrease the account balance</option></select></label></div><small class="field-hint adjustment-hint">These change the account balance, not income or spending. Loan money you receive increases it, and what you still have to pay back is taken away from your total. Record each loan payment here as a decrease.</small></div>
           <div class="shared-fields hidden" id="shared-fields">
             <div class="share-mode" role="group" aria-label="Split with"><span>Split with</span><button type="button" data-share-mode="person" class="active" aria-pressed="true">People</button><button type="button" data-share-mode="group" aria-pressed="false">A group</button></div>
             <label class="field-label picker-source" id="share-person-field" aria-hidden="true">With whom? <small class="field-hint">One name, or several separated by commas.</small><input id="share-person" tabindex="-1" list="people-options" placeholder="e.g. Alex" autocomplete="off" /><datalist id="people-options"></datalist></label>
@@ -329,14 +329,14 @@
     <div class="toast" id="toast" role="status"></div>
     <div class="undo-bar" id="undo-bar" role="status" aria-live="polite"><span id="undo-text"></span><button type="button" id="undo-delete">Undo</button></div>
     <script src="assets/vendor/supabase-2.121.0.js"></script>
-    <script src="supabase-client.js?v=20261222-types"></script>
+    <script src="supabase-client.js?v=20261222-worth"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="icons.js?v=20261222-types"></script>
-    <script src="app.js?v=20261222-types"></script>
-    <script src="google-login.js?v=20261222-types"></script>
-    <script src="features.js?v=20261222-types"></script>
-    <script src="connections.js?v=20261222-types"></script>
-    <script src="bill.js?v=20261222-types"></script>
+    <script src="icons.js?v=20261222-worth"></script>
+    <script src="app.js?v=20261222-worth"></script>
+    <script src="google-login.js?v=20261222-worth"></script>
+    <script src="features.js?v=20261222-worth"></script>
+    <script src="connections.js?v=20261222-worth"></script>
+    <script src="bill.js?v=20261222-worth"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

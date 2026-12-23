@@ -1873,23 +1873,15 @@
   /* ---------- Main currency and one total ---------- */
   // Only the way totals are shown. Nothing here changes a record, an account or a balance.
   function renderConvertedTotals() {
-    const note = document.getElementById('balance-note'), currencies = new Set(state.accounts.map(account => account.currency));
-    note.textContent = 'Shown in each account currency';
     if (!converting()) return;
     const base = balanceRate(), main = state.mainCurrency, convert = converter(main);
     const add = (map, currency, amount) => map.set(currency, (map.get(currency) || 0) + amount);
-    const balances = new Map(), owed = new Map(), spent = new Map();
-    for (const account of state.accounts) add(balances, account.currency, accountBalance(account));
+    const owed = new Map(), spent = new Map();
     const collects = state.friends.some(friend => friend.balance > 0);
     for (const friend of state.friends) if (collects ? friend.balance > 0 : friend.balance < 0) add(owed, friend.currency, Math.abs(friend.balance));
     const split = map => formatCurrencyTotals([...map].map(([currency, amount]) => ({ currency, amount })), main);
     const foreign = map => [...map.keys()].some(currency => currency !== main);
-    if (currencies.size && foreign(balances)) {
-      if (base) {
-        setCurrencyTotal('total-balance', money(inMain(balances, base.rate), main));
-        note.textContent = split(balances);
-      } else note.textContent = 'Add an exchange rate in Settings to see one total';
-    }
+    if (!base && new Set(state.accounts.map(account => account.currency)).size > 1) document.getElementById('balance-note').textContent = 'Add an exchange rate in Settings to see one total';
     if (base && foreign(owed)) {
       setCurrencyTotal('owed-total', money(inMain(owed, base.rate), main));
       document.getElementById('owed-caption').textContent += ' · ' + split(owed);

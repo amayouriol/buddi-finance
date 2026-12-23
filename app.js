@@ -322,18 +322,37 @@ function accountGroupName(account) { return String(account.group_name || 'Other'
 // Every amount sits under its currency, in the same column all the way down the page. Nothing is mixed: a card in soles and dollars keeps its two balances.
 function accountColumns(currencies, cell) { return '<span class="account-columns">' + currencies.map(currency => cell(currency) || '<span class="account-none" aria-hidden="true">–</span>').join('') + '</span>'; }
 const plainAmount = (amount, currency) => money(amount, currency).replace(/^(-?)[^\d-]+/, '$1');
-// What there is in all the accounts. A card with debt has a negative balance, so it is already taken away. Each account counts once.
-function renderAccountWorth(summary) {
-  const box = document.getElementById('account-worth'), one = summary.mixed && approxUsdLabel(summary), joined = /^Total /.test(one);
+// Everything the person has: accounts, minus cards and accounts below zero, plus what friends owe, minus what is owed to friends.
+// Nothing counts twice: a repayment adds to an account and takes the same amount off the debt.
+// Loan money raised an account when it arrived, so what is left to pay back is taken away. A loan payment lowers both.
+function wholeWorth() {
+  const parts = { accounts:new Map(), below:new Map(), owed:new Map(), due:new Map(), loans:new Map(), lent:new Map() }, total = new Map();
+  const add = (part, currency, amount) => { if (Math.abs(amount) < 0.005) return; parts[part].set(currency, (parts[part].get(currency) || 0) + amount); total.set(currency, (total.get(currency) || 0) + amount); };
+  for (const account of state.accounts) { const balance = accountBalance(account); add(balance < 0 ? 'below' : 'accounts', account.currency, balance); }
+  for (const friend of state.friends) add(friend.balance > 0 ? 'owed' : 'due', friend.currency, friend.balance);
+  const loans = new Map();
+  for (const tx of state.transactions) if (tx.status !== 'draft' && tx.kind === 'balance_adjustment' && tx.category === 'Loan') loans.set(tx.currency, (loans.get(tx.currency) || 0) + (tx.adjustmentDirection === 'increase' ? -tx.amount : tx.amount));
+  for (const [currency, amount] of loans) add(amount < 0 ? 'loans' : 'lent', currency, amount);
+  return { ...parts, total };
+}
+// One figure in the main currency when the person chose one total and there is a rate. Otherwise each currency apart.
+function worthText(map) {
+  const rows = [...map].sort((a, b) => mainFirst(a[0], b[0])), each = rows.map(([currency, amount]) => money(amount, currency)), convert = viewRate() ? intoCurrency(state.mainCurrency) : null;
+  if (!rows.length) return { main:[money(0, state.mainCurrency)], each:[] };
+  return convert && rows.some(([currency]) => currency !== state.mainCurrency) ? { main:[money(rows.reduce((sum, [currency, amount]) => sum + convert(amount, currency), 0), state.mainCurrency)], each } : { main:each, each:[] };
+}
+function renderAccountWorth() {
+  const box = document.getElementById('account-worth'), worth = wholeWorth(), all = worthText(worth.total), spans = list => list.map(text => '<span>' + esc(text) + '</span>').join('');
   box.classList.toggle('hidden', !state.accounts.length);
-  const each = summary.currencies.map(currency => '<span>' + money(summary.byCurrency.get(currency), currency) + '</span>').join('');
-  box.innerHTML = '<div><h2>Net worth</h2><strong>' + (joined ? esc(one.replace('Total ', '')) : each) + '</strong></div>' + (joined ? '<p class="account-worth-each">' + each + '</p>' : one ? '<p class="account-worth-each"><span>' + esc(one) + '</span></p>' : '') + '<small>The money in your accounts, minus what your cards owe. What friends owe you is not included.</small>';
+  const line = (label, map) => { if (!map.size) return ''; const text = worthText(map); return '<li><span>' + label + '</span><div><b>' + spans(text.main) + '</b>' + (text.each.length ? '<small>' + spans(text.each) + '</small>' : '') + '</div></li>'; };
+  box.innerHTML = '<div><h2>Everything you have</h2><strong>' + spans(all.main) + '</strong></div>' + (all.each.length ? '<p class="account-worth-each">' + spans(all.each) + '</p>' : '') +
+    '<ul class="account-worth-parts">' + line('In your accounts', worth.accounts) + line('Cards and accounts below zero', worth.below) + line('Friends owe you', worth.owed) + line('You owe friends', worth.due) + line('Loans to pay back', worth.loans) + line('Money you lent', worth.lent) + '</ul>';
 }
 
 function renderAccounts() {
   const layout = accountLayout(), everything = balanceSummary(state.accounts), currencies = everything.currencies;
   document.getElementById('account-page-list').style.setProperty('--currencies', currencies.length || 1);
-  renderAccountWorth(everything);
+  renderAccountWorth();
   for (const account of state.accounts) {
     const name = accountGroupName(account);
     if (!layout.groups.some(group => group.toLowerCase() === name.toLowerCase())) layout.groups.push(name);
@@ -2021,14 +2040,18 @@ function setCurrencyTotal(elementId, value) {
 function renderSummary() {
   const monthly = state.transactions.filter(tx => monthKey(tx.date) === currentMonth);
   const currency = state.mainCurrency;
-  const balances = state.accounts.map(account => ({ currency:account.currency, amount:accountBalance(account) }));
   const spendingTotals = new Map();
   for (const tx of monthly) spendingTotals.set(tx.currency, (spendingTotals.get(tx.currency) || 0) + personalSpend(tx));
   const spending = [...spendingTotals].map(([currency, amount]) => ({ currency, amount })).filter(row => row.amount !== 0);
   const repayments = monthly.filter(tx => tx.kind === 'settlement_received' || tx.kind === 'settlement_paid').map(tx => ({ currency:tx.currency, amount:tx.amount }));
   const owedRows = state.friends.filter(friend => friend.balance > 0).map(friend => ({ currency:friend.currency, amount:friend.balance }));
   const dueRows = state.friends.filter(friend => friend.balance < 0).map(friend => ({ currency:friend.currency, amount:Math.abs(friend.balance) }));
-  setCurrencyTotal('total-balance', formatCurrencyTotals(balances, currency));
+  const worth = wholeWorth(), friendsPart = new Map(worth.owed);
+  for (const [key, amount] of worth.due) friendsPart.set(key, (friendsPart.get(key) || 0) + amount);
+  setCurrencyTotal('total-balance', worthText(worth.total).main.join(' · '));
+  const inAccounts = new Map(worth.accounts);
+  for (const [key, amount] of worth.below) inAccounts.set(key, (inAccounts.get(key) || 0) + amount);
+  document.getElementById('balance-note').textContent = 'Accounts ' + worthText(inAccounts).main.join(' · ') + (friendsPart.size ? ' · Friends ' + worthText(friendsPart).main.join(' · ') : '') + (worth.loans.size ? ' · Loans ' + worthText(worth.loans).main.join(' · ') : '') + (worth.lent.size ? ' · Lent ' + worthText(worth.lent).main.join(' · ') : '');
   const spentText = formatCurrencyTotals(spending, currency);
   setCurrencyTotal('spent-total', spentText);
   document.getElementById('spend-caption').textContent = spentText;

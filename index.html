@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261222-worth" />
+    <link rel="stylesheet" href="styles.css?v=20261223-reconcile" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -159,7 +159,7 @@
               <div class="group-faces" id="people-faces"></div>
               <div class="people-new hidden" id="people-new">
                 <div class="form-row"><label class="field-label">Name<input id="people-new-name" maxlength="60" autocomplete="off" /></label><label class="field-label" id="people-new-email-field">Email (optional)<input id="people-new-email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" autocomplete="off" /></label></div>
-                <p id="people-new-hint"></p>
+                <p id="people-new-hint"></p><div class="opening-choice hidden" id="people-new-opening"></div>
                 <div class="form-error hidden" id="people-new-error" role="alert"></div>
                 <div class="people-new-actions"><button type="button" class="secondary-button" id="people-new-cancel">Cancel</button><button type="button" class="primary-button" id="people-new-add">Add</button></div>
               </div>
@@ -176,8 +176,8 @@
       </div>
     </div>
     <div class="modal-backdrop hidden" id="connect-modal" role="dialog" aria-modal="true" aria-labelledby="connect-title">
-      <div class="modal-card"><div class="modal-head"><div><h2 id="connect-title">Connect</h2><p>They accept once. After that, their part of each new expense you add appears in their own Buddi, in their budget.</p></div><button class="close-button" type="button" data-close-shared aria-label="Close">×</button></div>
-        <form id="connect-form"><label class="field-label">Email they use in Buddi<input id="connect-email" type="email" required maxlength="254" autocomplete="off" placeholder="friend@example.com" /></label><p class="shared-note">Buddi does not send an email. They will see the invitation on Home when they sign in with that address. They never see your accounts, balances or other expenses. Past expenses are not sent.</p><p class="form-error hidden" id="connect-error" role="alert"></p>
+      <div class="modal-card"><div class="modal-head"><div><h2 id="connect-title">Connect</h2><p>They accept once. After that, their part of each expense dated from today on appears in their own Buddi, in their budget.</p></div><button class="close-button" type="button" data-close-shared aria-label="Close">×</button></div>
+        <form id="connect-form"><label class="field-label">Email they use in Buddi<input id="connect-email" type="email" required maxlength="254" autocomplete="off" placeholder="friend@example.com" /></label><p class="shared-note">Buddi does not send an email. They will see the invitation on Home when they sign in with that address. They never see your accounts, balances or other expenses. Older expenses are not sent one by one.</p><div class="opening-choice hidden" id="connect-opening"></div><p class="form-error hidden" id="connect-error" role="alert"></p>
           <div class="modal-actions"><button type="button" class="cancel-button" data-close-shared>Cancel</button><button type="submit" class="primary-button" id="connect-send">Invite</button></div></form></div>
     </div>
     <div class="modal-backdrop hidden" id="bill-modal" role="dialog" aria-modal="true" aria-labelledby="bill-title">
@@ -217,7 +217,7 @@
     <div class="modal-backdrop hidden" id="news-modal" role="dialog" aria-modal="true" aria-labelledby="news-title"><div class="modal-card"><div class="modal-head"><div><h2 id="news-title">Notifications</h2></div><button type="button" class="close-button" id="news-close" aria-label="Close">×</button></div><button type="button" class="news-waiting hidden" id="news-waiting"></button><ul class="news-list" id="news-list"></ul><button type="button" class="text-link hidden" id="news-read">Mark all as read</button></div></div>
     <div class="modal-backdrop hidden" id="shared-item-modal" role="dialog" aria-modal="true" aria-labelledby="shared-item-title">
       <div class="modal-card"><div class="modal-head"><div><h2 id="shared-item-title"></h2><p id="shared-item-context"></p><ul class="bill-lines" id="shared-item-lines"></ul></div><button class="close-button" type="button" data-close-shared aria-label="Close">×</button></div>
-        <form id="shared-item-form"><label class="field-label">Your category<select id="shared-item-category"></select></label>
+        <form id="shared-item-form"><label class="field-label" id="shared-item-category-field">Your category<select id="shared-item-category"></select></label>
           <details class="shared-wrong"><summary>The amount or something else is wrong</summary><label class="field-label"><span id="shared-item-ask">What should it say?</span><input id="shared-item-note" maxlength="200" placeholder="e.g. My part was US$&nbsp;40" /></label><button type="button" class="secondary-button" id="shared-item-report">Send</button></details>
           <p class="form-error hidden" id="shared-item-error" role="alert"></p>
           <div class="modal-actions"><button type="button" class="cancel-button settings-danger" id="shared-item-remove">I wasn’t part of this</button><button type="submit" class="primary-button" id="shared-item-save">Save category</button></div></form></div>
@@ -321,6 +321,7 @@
         <div id="history-mapping" class="history-mapping"></div>
         <div class="history-summary" id="history-summary"></div>
         <div class="history-warnings" id="history-warnings"></div>
+        <div class="history-closing hidden" id="history-closing"></div>
         <div class="history-table-wrap"><table class="history-table"><thead><tr><th>Source row(s)</th><th>Date</th><th>Type</th><th>Description</th><th>Amount</th><th>Account / transfer</th><th>Review flags</th><th>Decision</th></tr></thead><tbody id="history-preview-rows"></tbody></table></div>
         <div class="modal-actions"><button type="button" class="cancel-button" id="dismiss-history-preview">Close preview</button><button type="button" class="primary-button" id="import-history" disabled>Import approved records</button></div>
         </div>
@@ -329,14 +330,14 @@
     <div class="toast" id="toast" role="status"></div>
     <div class="undo-bar" id="undo-bar" role="status" aria-live="polite"><span id="undo-text"></span><button type="button" id="undo-delete">Undo</button></div>
     <script src="assets/vendor/supabase-2.121.0.js"></script>
-    <script src="supabase-client.js?v=20261222-worth"></script>
+    <script src="supabase-client.js?v=20261223-reconcile"></script>
     <script src="importer.local.js" onerror="this.remove()"></script>
-    <script src="icons.js?v=20261222-worth"></script>
-    <script src="app.js?v=20261222-worth"></script>
-    <script src="google-login.js?v=20261222-worth"></script>
-    <script src="features.js?v=20261222-worth"></script>
-    <script src="connections.js?v=20261222-worth"></script>
-    <script src="bill.js?v=20261222-worth"></script>
+    <script src="icons.js?v=20261223-reconcile"></script>
+    <script src="app.js?v=20261223-reconcile"></script>
+    <script src="google-login.js?v=20261223-reconcile"></script>
+    <script src="features.js?v=20261223-reconcile"></script>
+    <script src="connections.js?v=20261223-reconcile"></script>
+    <script src="bill.js?v=20261223-reconcile"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

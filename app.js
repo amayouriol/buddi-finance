@@ -266,10 +266,10 @@ function sharedBalanceFor(memberId, currency, excludingTransactionId = null) {
   return balance;
 }
 
-function accountBalance(account) {
+function accountBalance(account, until = '') {
   let balance = Number(account.opening_balance || 0);
   for (const tx of state.transactions) {
-    if (tx.status === 'draft') continue;
+    if (tx.status === 'draft' || (until && tx.date > until)) continue;
     if (tx.kind === 'transfer') {
       if (tx.sourceAccountId === account.id) balance -= tx.amount;
       if (tx.destinationAccountId === account.id) balance += tx.destinationAmount;
@@ -854,7 +854,7 @@ function rowMarkup(tx) {
     : tx.kind === 'shared_receivable'
     ? esc(tx.groupName || 'Imported shared balance') + ' · ' + esc(tx.account || 'Personal account') + ' · ' + dateLabel(tx.date)
     : tx.kind === 'shared_balance_adjustment'
-    ? esc(tx.groupName || 'Imported shared balance') + ' · ' + dateLabel(tx.date)
+    ? esc(tx.groupName || 'Imported shared balance') + ' · ' + dateLabel(tx.date) + (tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '')
     : settlement
     ? esc(tx.groupName || 'Shared') + ' · ' + esc(tx.account || 'Personal account') + ' · ' + dateLabel(tx.date)
     : transfer
@@ -1485,8 +1485,20 @@ function matchHistoryWithLedger(preview, saved) {
     entry.item.flags = [];
     entry.item.status = 'existing';
   }
+  // An imported row that was later recognised as a shared payment has another type, but it is still that row.
+  const paidFrom = entry => entry.accounts.account && (['personal_expense', 'shared_expense', 'settlement_paid'].includes(entry.type) ? 'out' : ['income', 'settlement_received'].includes(entry.type) ? 'in' : '');
+  const samePayment = (sheet, saved) => ['personal_expense', 'income'].includes(sheet.type) && ['shared_expense', 'settlement_paid', 'settlement_received'].includes(saved.type) && Boolean(paidFrom(saved)) && paidFrom(sheet) === paidFrom(saved)
+    && sheet.currency === saved.currency && historyMatchAmount(sheet.amount) === historyMatchAmount(saved.amount) && historyMatchText(sheet.accounts.account) === historyMatchText(saved.accounts.account);
   for (const entry of candidates) {
     if (entry.item.match) continue;
+    const same = ledger.filter(option => !used.has(option.id) && option.date === entry.sheet.date && samePayment(entry.sheet, option)), saved = same.find(option => historyMatchText(option.description) === historyMatchText(entry.sheet.description)) || same[0];
+    if (!saved) continue;
+    used.add(saved.id);
+    if (historyMatchText(saved.description) === historyMatchText(entry.sheet.description)) { entry.item.match = { state:'existing', transactionId:saved.id, differences:[] }; entry.item.flags = []; entry.item.status = 'existing'; }
+    else { entry.item.byHand = true; entry.item.status = 'pending'; entry.item.flags = [...entry.item.flags, 'You already have “' + (saved.description || 'one like it') + '” with this day, amount and account']; }
+  }
+  for (const entry of candidates) {
+    if (entry.item.match || entry.item.byHand) continue;
     const options = (pool.get(historyPlaceKey(entry.sheet)) || []).filter(option => !used.has(option.id))
       .map(option => ({ option, differences:historyDifferences(entry.sheet, option) }))
       .filter(({ differences }) => !differences.some(item => item.key === 'amount') || !differences.some(item => item.key === 'description'))
@@ -1505,10 +1517,22 @@ function matchHistoryWithLedger(preview, saved) {
   const handPool = new Map();
   for (const entry of byHand) handPool.set(nameKey(entry), [...(handPool.get(nameKey(entry)) || []), entry]);
   for (const entry of candidates) {
-    const twin = entry.item.match ? null : handPool.get(nameKey(entry.sheet))?.shift();
+    const twin = entry.item.match || entry.item.byHand ? null : handPool.get(nameKey(entry.sheet))?.shift();
     if (!twin) continue;
+    used.add(twin.id);
     entry.item.byHand = true; entry.item.status = 'pending';
     entry.item.flags = [...entry.item.flags, 'You already recorded “' + (twin.description || 'one like it') + '” with this day, amount and account'];
+  }
+  // A bank can show a shared payment some days after it was recorded.
+  const daysAfter = (later, earlier) => Math.round((Date.parse(later) - Date.parse(earlier)) / 864e5);
+  for (const entry of candidates) {
+    if (entry.item.match || entry.item.byHand) continue;
+    const near = byHand.filter(option => !used.has(option.id) && samePayment(entry.sheet, option) && daysAfter(entry.sheet.date, option.date) >= -1 && daysAfter(entry.sheet.date, option.date) <= 5)
+      .sort((a, b) => Math.abs(daysAfter(entry.sheet.date, a.date)) - Math.abs(daysAfter(entry.sheet.date, b.date)))[0];
+    if (!near) continue;
+    used.add(near.id);
+    entry.item.byHand = true; entry.item.status = 'pending';
+    entry.item.flags = [...entry.item.flags, 'It may be “' + (near.description || 'a shared payment') + '”, which you already have on ' + dateLabel(near.date) + ' with this amount and account'];
   }
   const dates = candidates.map(entry => entry.sheet.date).filter(Boolean).sort();
   preview.ledgerChecked = true;
@@ -1693,6 +1717,7 @@ function historyText(buffer) {
 
 // First the columns the file needs; then, with a file chosen, its preview.
 function openHistoryImport(start = true) {
+  document.getElementById('history-closing').classList.add('hidden');
   document.getElementById('history-start').classList.toggle('hidden', !start);
   document.getElementById('history-review').classList.toggle('hidden', start);
   document.getElementById('history-preview-title').textContent = start ? 'Import a history file' : 'History file preview';
@@ -1822,6 +1847,45 @@ async function applyHistoryUpdate(item) {
 }
 
 async function sha256Hex(bytes) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join(''); }
+
+// The last day this file has for each account, by name and currency.
+function historyCoverage(preview) {
+  const covered = new Map();
+  const add = (name, currency, date) => { const key = String(name || '').toLowerCase() + ':' + currency; if (name && date && !(covered.get(key) >= date)) covered.set(key, date); };
+  for (const { record:row, status } of preview.reviewItems) {
+    if (!['approved', 'existing', 'update'].includes(status)) continue;
+    add(row.account, row.currency, row.date);
+    if (row.destination) add(row.destination, row.toCurrency || row.currency, row.date);
+  }
+  return covered;
+}
+// After an import: up to which day each account is complete, and what the bank says it had that day.
+function renderHistoryClosing(ids) {
+  const box = document.getElementById('history-closing'), accounts = state.accounts.filter(account => ids.includes(account.id) && account.history_through);
+  box.classList.toggle('hidden', !accounts.length);
+  box.innerHTML = !accounts.length ? '' : '<h3>Does it match your bank?</h3><p>Check the last day your file covers and the balance your bank shows for that day. If you change a balance, Buddi corrects the starting balance of that account. Shared payments up to that day will not move it again.</p>'
+    + accounts.map(account => '<div class="history-closing-row" data-closing-account="' + esc(account.id) + '"><b>' + esc(account.name) + ' · ' + esc(account.currency) + '</b><label>Covered up to<input type="date" data-closing-day value="' + esc(account.history_through) + '" /></label><label>Balance that day<input type="number" step="0.01" inputmode="decimal" data-closing-balance value="' + accountBalance(account, account.history_through).toFixed(2) + '" /></label></div>').join('')
+    + '<p class="form-error hidden" id="history-closing-error" role="alert"></p><button type="button" class="primary-button" id="history-closing-save">Save</button>';
+  if (accounts.length) box.scrollIntoView({ block:'nearest' });
+}
+async function saveHistoryClosing() {
+  const box = document.getElementById('history-closing'), error = document.getElementById('history-closing-error'), button = document.getElementById('history-closing-save');
+  const rows = [...box.querySelectorAll('[data-closing-account]')].map(row => ({ account:state.accounts.find(account => account.id === row.dataset.closingAccount), day:row.querySelector('[data-closing-day]').value, balance:row.querySelector('[data-closing-balance]').value.trim() }));
+  error.classList.add('hidden');
+  if (rows.some(row => !row.account || !row.day || row.balance === '' || !Number.isFinite(Number(row.balance)))) { error.textContent = 'Write a day and a balance for each account.'; error.classList.remove('hidden'); return; }
+  setBusy(button, true);
+  try {
+    for (const { account, day, balance } of rows) {
+      const difference = Math.round((Number(balance) - accountBalance(account, day)) * 100) / 100;
+      const saved = await db.from('accounts').update({ history_through:day, opening_balance:Math.round((Number(account.opening_balance || 0) + difference) * 100) / 100 }).eq('id', account.id);
+      if (saved.error) throw saved.error;
+    }
+    await loadWorkspaceData();
+    renderAll();
+    box.innerHTML = ''; box.classList.add('hidden');
+    showToast('Saved. Your accounts match your bank.');
+  } catch (problem) { error.textContent = problem.message || 'Could not save. Try again.'; error.classList.remove('hidden'); setBusy(button, false, 'Save'); }
+}
 
 async function importHistoryPreview() {
   const context = historyPreviewContext;
@@ -2003,8 +2067,18 @@ async function importHistoryPreview() {
     }).eq('id', batch.id);
     if (finished.error) throw finished.error;
     context.imported = true;
+    const covered = historyCoverage(preview), closed = [];
+    for (const account of accounts) {
+      const last = covered.get(account.name.toLowerCase() + ':' + account.currency);
+      if (!last) continue;
+      closed.push(account.id);
+      if (account.history_through && account.history_through >= last) continue;
+      const saved = await db.from('accounts').update({ history_through:last }).eq('id', account.id);
+      if (saved.error) throw saved.error;
+    }
     await loadWorkspaceData();
     renderAll();
+    renderHistoryClosing(closed);
     showToast([approved.length + ' new records imported', updates.length ? updates.length + ' updated' : '', skipped.length ? skipped.length + ' already in Buddi were skipped' : ''].filter(Boolean).join(', ') + '.');
     renderHistoryPreview(preview, context.fileName);
   } catch (error) {
@@ -3705,6 +3779,13 @@ document.getElementById('budget-grid').addEventListener('click', event => {
 document.getElementById('close-history-preview').addEventListener('click', closeHistoryPreview);
 document.getElementById('dismiss-history-preview').addEventListener('click', closeHistoryPreview);
 document.getElementById('import-history').addEventListener('click', importHistoryPreview);
+document.getElementById('history-closing').addEventListener('click', event => { if (event.target.id === 'history-closing-save') saveHistoryClosing(); });
+document.getElementById('history-closing').addEventListener('input', event => {
+  // Another day has another balance, unless the person already wrote theirs.
+  const row = event.target.closest('[data-closing-account]'), balance = row?.querySelector('[data-closing-balance]');
+  if (event.target === balance) balance.dataset.typed = 'yes';
+  else if (balance && !balance.dataset.typed && event.target.value) balance.value = accountBalance(state.accounts.find(account => account.id === row.dataset.closingAccount), event.target.value).toFixed(2);
+});
 document.getElementById('history-preview-modal').addEventListener('click', event => { if (event.target.id === 'history-preview-modal') closeHistoryPreview(); });
 document.getElementById('history-mapping').addEventListener('change', event => {
   if (historyPreviewContext) historyPreviewContext.mappingDirty = true;

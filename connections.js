@@ -6,6 +6,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const samePerson = (a, b) => searchable(String(a || '').trim()) === searchable(String(b || '').trim());
   const shortDate = value => dateLabel(String(value).slice(0, 10));
   const itemFor = id => shared.items.find(item => item.transaction_id === id && item.recipient === state.user?.id && item.status === 'posted' && item.mode === 'share');
+  // A payment of the person's own: a row of their bank that was recognised as what the other one recorded.
+  const linkedFor = id => shared.items.find(item => item.transaction_id === id && item.recipient === state.user?.id && item.linked && item.status === 'posted');
   const connectionOf = item => shared.connections.find(connection => connection.id === item.connection_id);
   const nameOf = item => connectionOf(item)?.name || 'Someone';
   async function call(name, values) {
@@ -52,6 +54,45 @@ document.addEventListener('DOMContentLoaded', () => {
     if (message) showToast(message);
   }
 
+  /* ---------- The same payment, already in the bank history ---------- */
+  const totalOf = item => Math.round((Number(item.share) + (item.mode === 'paid' ? (item.others || []).reduce((sum, other) => sum + Number(other.share), 0) : 0)) * 100) / 100;
+  const daysBetween = (later, earlier) => Math.round((Date.parse(String(later).slice(0, 10)) - Date.parse(String(earlier).slice(0, 10))) / 864e5);
+  // Same money, same direction and close days. The name only puts the likely one first: the person always decides.
+  function candidatesFor(item) {
+    const kind = item.mode === 'settlement_received' ? 'income' : 'personal_expense', total = totalOf(item), taken = new Set(shared.items.map(other => other.transaction_id));
+    const words = searchable(item.description).split(/[^a-z0-9]+/).filter(word => word.length > 2), alike = tx => words.some(word => searchable(tx.title).includes(word));
+    return state.transactions.filter(tx => tx.kind === kind && tx.status !== 'draft' && tx.accountId && !taken.has(tx.id) && tx.currency === item.currency && Math.abs(tx.amount - total) < 0.005 && daysBetween(tx.date, item.occurred_at) >= -1 && daysBetween(tx.date, item.occurred_at) <= 5)
+      .sort((a, b) => alike(b) - alike(a) || Math.abs(daysBetween(a.date, item.occurred_at)) - Math.abs(daysBetween(b.date, item.occurred_at))).slice(0, 8);
+  }
+  // Where a payment can go: a record that is already here, an account whose history does not cover that day, or no account at all.
+  function placesFor(item) {
+    const same = candidatesFor(item), day = String(item.occurred_at).slice(0, 10);
+    const accounts = state.accounts.filter(account => account.currency === item.currency && !(account.history_through >= day));
+    const usual = usualAccount(item.currency, item.mode === 'settlement_received')?.account.id;
+    const debt = item.mode !== 'paid' || (item.others || []).some(other => other.name === nameOf(item));
+    const picked = same.length ? '' : accounts.some(account => account.id === usual) ? 'account:' + usual : accounts[0] ? 'account:' + accounts[0].id : '';
+    const option = (value, text) => '<option value="' + esc(value) + '"' + (value === picked ? ' selected' : '') + '>' + esc(text) + '</option>';
+    const html = (picked ? '' : '<option value="" selected>Choose</option>')
+      + (same.length ? '<optgroup label="It is already here">' + same.map(tx => option('same:' + tx.id, tx.title + ' · ' + shortDate(tx.date) + ' · ' + tx.account)).join('') + '</optgroup>' : '')
+      + (accounts.length ? '<optgroup label="' + (item.mode === 'settlement_received' ? 'It is new, received in' : 'It is new, paid from') + '">' + accounts.map(account => option('account:' + account.id, account.name)).join('') + '</optgroup>' : '')
+      + (debt ? '<optgroup label="It is in none of my accounts">' + option('none', 'Only change what we owe each other') + '</optgroup>' : '');
+    return { same, html, covered:state.accounts.some(account => account.currency === item.currency && account.history_through >= day) };
+  }
+
+  /* ---------- What was pending before connecting, as one amount ---------- */
+  const openingText = (opening, name, toMe) => opening.map(part => { const amount = Number(part.amount), sum = money(Math.abs(amount), part.currency); return toMe ? (amount > 0 ? 'you owe ' + name + ' ' + sum : name + ' owes you ' + sum) : (amount > 0 ? name + ' owes you ' + sum : 'you owe ' + name + ' ' + sum); }).join(' and ');
+  async function offerOpening(boxId, name, expense) {
+    const box = byId(boxId), asked = box.dataset.asked = name + '|' + (expense || '') + '|' + Date.now();
+    box.classList.add('hidden'); box.innerHTML = '';
+    if (!name) return;
+    const result = await db.rpc('opening_preview', { p_person:name, p_expense:expense || null, p_today:localToday() });
+    if (result.error || !result.data?.length || box.dataset.asked !== asked) return;
+    box.innerHTML = '<label><input type="checkbox" checked /> <span>Also send what is pending from before: ' + esc(openingText(result.data, name, false)) + '.</span></label><small>It arrives as one starting balance, with a note that says it comes from you. ' + esc(name) + ' decides whether to add it.</small>';
+    box.classList.remove('hidden');
+  }
+  const openingChosen = boxId => Boolean(byId(boxId).querySelector('input')?.checked);
+  const inviteValues = (name, email, box) => ({ p_person:name, p_email:email, p_my_name:state.ownerName, p_opening:openingChosen(box), p_today:localToday() });
+
   /* ---------- Home: what is waiting for an answer ---------- */
   function renderInbox() {
     const box = byId('shared-inbox'), me = state.user?.id, cards = [];
@@ -60,16 +101,20 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const connection of shared.connections) if (!connection.mine && connection.status === 'pending') {
       const who = esc(connection.name);
       // A name can be anything its owner typed, so the email stays one tap away to check who it is.
-      card(connection.name, who + ' wants to share expenses with you', '<p>If you accept:</p><ul><li>When ' + who + ' adds an expense with you, your part appears in your spending, your budget and what you owe. Recent ones arrive too.</li><li>You can change its category, or remove it if it is not yours.</li><li>' + who + ' never sees your accounts, your balances or your other expenses.</li></ul><details><summary>Is this the ' + who + ' you know?</summary>The invitation comes from ' + esc(connection.email) + '.</details>', button('decline', connection.id, 'Not now') + button('accept', connection.id, 'Accept', true));
+      card(connection.name, who + ' wants to share expenses with you', '<p>If you accept:</p><ul><li>When ' + who + ' adds an expense with you' + (connection.since ? ' dated ' + shortDate(connection.since) + ' or later' : '') + ', your part appears in your spending, your budget and what you owe.</li>' + (connection.first_title ? '<li>You also get “' + esc(connection.first_title) + '”, ' + shortDate(connection.first_date) + ', the expense they invited you from.</li>' : '') + '<li>You can change its category, or remove it if it is not yours.</li><li>' + who + ' never sees your accounts, your balances or your other expenses.</li></ul>' + (connection.opening?.length ? '<div class="opening-choice"><label><input type="checkbox" data-opening checked /> <span>Add the starting balance: ' + esc(openingText(connection.opening, connection.name, true)) + '.</span></label><small>These are shared expenses ' + who + ' recorded before inviting you, added up into one amount. It moves none of your accounts and is not part of your spending. If you do not recognise it, ask ' + who + ' for the details before you accept.</small></div>' : '') + '<details><summary>Is this the ' + who + ' you know?</summary>The invitation comes from ' + esc(connection.email) + '.</details>', button('decline', connection.id, 'Not now') + button('accept', connection.id, 'Accept', true));
     }
     for (const item of shared.items) {
       const who = esc(nameOf(item)), what = '“' + esc(item.description) + '”, ' + shortDate(item.occurred_at), amount = money(item.share, item.currency);
       if (item.recipient === me && item.status === 'waiting') {
-        const accounts = state.accounts.filter(account => account.currency === item.currency), usual = usualAccount(item.currency, item.mode === 'settlement_received')?.account.id;
-        const total = item.mode === 'paid' ? Number(item.share) + (item.others || []).reduce((sum, other) => sum + Number(other.share), 0) : 0;
+        const places = placesFor(item), total = totalOf(item);
         const title = item.mode === 'paid' ? who + ' says you paid ' + money(total, item.currency) : item.mode === 'settlement_paid' ? who + ' says you paid them back ' + amount : who + ' says they paid you ' + amount;
-        const text = (item.mode === 'paid' ? what + '. Your part is ' + amount + '. ' : shortDate(item.occurred_at) + '. ') + (accounts.length ? (item.mode === 'settlement_received' ? 'Where did it arrive?' : 'Which account did it come from?') : 'Add an account in ' + esc(item.currency) + ' to save it.');
-        card(nameOf(item), title, text, button('dismiss', item.id, 'Not right') + (accounts.length ? button('take', item.id, 'Add it', true) : ''), accounts.length ? '<select class="select-button" aria-label="Account" data-shared-account="' + esc(item.id) + '">' + accounts.map(account => '<option value="' + esc(account.id) + '"' + (account.id === usual ? ' selected' : '') + '>' + esc(account.name) + '</option>').join('') + '</select>' : '');
+        const text = (item.mode === 'paid' ? what + '. Your part is ' + amount + '. ' : shortDate(item.occurred_at) + '. ') + (places.same.length ? 'It may already be in your records. If it is, choose it so it does not count twice.' : places.covered ? 'It is not in the history you imported, so it will not move those accounts.' : item.mode === 'settlement_received' ? 'Where did it arrive?' : 'Which account did it come from?');
+        card(nameOf(item), title, text, button('dismiss', item.id, 'Not right') + button('take', item.id, 'Save', true), '<select class="select-button" aria-label="Which payment is it?" data-shared-account="' + esc(item.id) + '">' + places.html + '</select>');
+      } else if (item.recipient === me && item.status === 'changed') {
+        const mine = state.transactions.find(tx => tx.id === item.transaction_id), again = item.linked && mine && Math.abs(mine.amount - totalOf(item)) >= 0.005;
+        card(nameOf(item), who + ' changed ' + what, 'Now it says: ' + (item.mode === 'paid' ? 'you paid ' + money(totalOf(item), item.currency) + ' and your part is ' + amount : item.mode === 'share' ? 'they paid and your part is ' + amount : item.mode === 'info' ? 'you paid ' + amount + ' and had no part in it' : 'the repayment was ' + amount) + '. Your record has not changed.' + (again ? ' Your bank shows ' + money(mine.amount, mine.currency) + ', so if you follow the change you will choose the payment again.' : ''), button('mine', item.id, 'Keep mine') + button('follow', item.id, 'Follow the change', true));
+      } else if (item.recipient === me && item.status === 'withdrawn') {
+        card(nameOf(item), who + ' took out ' + what, 'You had confirmed it, so your record has not changed.' + (item.linked ? ' If you follow them, the payment stays in your account as a personal one.' : ''), button('mine', item.id, 'Keep mine') + button('follow', item.id, item.linked ? 'Make it personal' : 'Take it out', true));
       } else if (item.recipient === me && item.status === 'info') {
         card(nameOf(item), who + ' says you paid ' + amount + ' for them', what + '. You had no part in it. If you want to track it, record it as a loan.', button('dismiss', item.id, 'Got it'));
       } else if (item.sender === me && item.report && state.transactions.some(tx => tx.id === item.source_transaction_id)) {
@@ -94,6 +139,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const seen = readNews(), list = [];
     const add = entry => list.push(Object.assign(entry, { unread:seen[entry.id] !== entry.version, changed:entry.id in seen && seen[entry.id] !== entry.version }));
     for (const connection of shared.connections) if (connection.mine && connection.status === 'accepted') add({ id:'c' + connection.id, version:'accepted', name:connection.name, title:connection.name + ' accepted your invitation', text:'New expenses you add together reach their Buddi.', date:'', person:connection.name });
+    for (const connection of shared.connections) if (!connection.mine && connection.status === 'accepted' && connection.opening?.length) add({ id:'o' + connection.id, version:'added', name:connection.name, title:'Starting balance: ' + openingText(connection.opening, connection.name, true), text:'Shared expenses ' + connection.name + ' recorded before you connected. Ask them for the details.', date:'', person:connection.name });
     for (const group of shared.groups) {
       const connection = shared.connections.find(item => item.id === group.connection_id);
       if (connection) add({ id:'g' + group.member_id, version:group.group_name, name:connection.name, title:connection.name + ' added you to “' + group.group_name + '”', text:'Your part of its expenses will appear in your Buddi.', date:'', person:connection.name });
@@ -146,8 +192,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const card = button.closest('.shared-card');
     card.querySelectorAll('button').forEach(other => { other.disabled = true; });
     try {
-      if (action === 'accept' || action === 'decline') { await call('answer_connection', { p_id:id, p_accept:action === 'accept' }); await refresh(action === 'accept' ? 'Connected. New shared expenses will appear here.' : 'Invitation declined.'); }
-      if (action === 'take') { await call('accept_shared_item', { p_id:id, p_account:card.querySelector('select').value }); await refresh('Added to your records.'); }
+      if (action === 'accept' || action === 'decline') { await call('answer_connection', { p_id:id, p_accept:action === 'accept', ...(action === 'accept' ? { p_opening:Boolean(card.querySelector('[data-opening]')?.checked) } : {}) }); await refresh(action === 'accept' ? 'Connected. New shared expenses will appear here.' : 'Invitation declined.'); }
+      if (action === 'take') {
+        const [place, chosen] = card.querySelector('select').value.split(':');
+        if (!place) throw new Error('Choose which payment it is.');
+        if (place === 'same') {
+          const tx = state.transactions.find(other => other.id === chosen), account = state.accounts.find(other => other.id === tx?.accountId);
+          await call('link_shared_item', { p_id:id, p_transaction:chosen });
+          await refresh(account ? 'It counts once. ' + account.name + ' stays at ' + money(accountBalance(account), account.currency) + '.' : 'It counts once now.');
+        } else if (place === 'none') { await call('keep_shared_item', { p_id:id }); await refresh('Saved. Your accounts did not move.'); }
+        else { await call('accept_shared_item', { p_id:id, p_account:chosen }); await refresh('Added to your records.'); }
+      }
+      if (action === 'mine' || action === 'follow') { await call('answer_shared_change', { p_id:id, p_follow:action === 'follow' }); await refresh(action === 'mine' ? 'Your record stays as it was.' : 'Done.'); }
       if (action === 'dismiss') { await call('dismiss_shared_item', { p_id:id }); await refresh(); }
       if (action === 'keep') { await call('resolve_shared_report', { p_id:id }); await refresh(); }
     } catch (error) {
@@ -172,7 +228,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!shared.ready) return;
     const connection = shared.connections.find(item => item.mine && samePerson(item.name, name)), theirs = shared.connections.find(item => !item.mine && item.status === 'accepted' && samePerson(item.name, name));
     const parts = [];
-    if (connection?.status === 'accepted') parts.push('<span class="shared-on">Connected</span> New expenses you add with ' + esc(connection.name) + ' reach their Buddi. <button type="button" class="text-link" data-end-connection="' + esc(connection.id) + '">Disconnect</button>');
+    if (connection?.status === 'accepted') parts.push('<span class="shared-on">Connected</span> Expenses you add with ' + esc(connection.name) + ' reach their Buddi. <button type="button" class="text-link" data-end-connection="' + esc(connection.id) + '">Disconnect</button>');
     else if (connection) parts.push('Invited: ' + esc(connection.email) + ' has not accepted yet.' + copyInvite() + ' <button type="button" class="text-link" data-end-connection="' + esc(connection.id) + '">Cancel</button>');
     else parts.push('<button type="button" class="secondary-button" id="person-connect">Connect with their Buddi</button>');
     if (theirs) parts.push('Expenses they add with you reach your Buddi. <button type="button" class="text-link" data-end-connection="' + esc(theirs.id) + '">Stop</button>');
@@ -183,6 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
       byId('connect-title').textContent = 'Connect with ' + byId('person-name').textContent;
       byId('connect-form').reset(); byId('connect-error').classList.add('hidden');
       byId('connect-modal').classList.remove('hidden'); byId('connect-email').focus();
+      offerOpening('connect-opening', byId('person-name').textContent).catch(() => {});
       return;
     }
     const end = event.target.closest('[data-end-connection]');
@@ -194,7 +251,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const button = byId('connect-send'), errorBox = byId('connect-error'), name = byId('person-name').textContent;
     errorBox.classList.add('hidden'); setBusy(button, true, 'Invite');
     try {
-      await call('request_connection', { p_person:name, p_email:byId('connect-email').value, p_my_name:state.ownerName });
+      await call('request_connection', inviteValues(name, byId('connect-email').value, 'connect-opening'));
       closeShared(); await refresh('Invitation saved. ' + name + ' will see it when they sign in.');
     } catch (error) { errorBox.textContent = error.message || 'That did not work. Try again.'; errorBox.classList.remove('hidden'); }
     finally { setBusy(button, false, 'Invite'); }
@@ -208,15 +265,17 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeShared(); });
   const baseEdit = openTransactionEdit;
   openTransactionEdit = function (id) {
-    const item = itemFor(id), tx = state.transactions.find(other => other.id === id);
+    const linked = linkedFor(id), item = linked || itemFor(id), tx = state.transactions.find(other => other.id === id);
     if (!item || !tx || !connectionOf(item)) return baseEdit.apply(this, arguments);
     open = { item, tx };
     markNews(newsList().filter(entry => entry.transaction === id)); renderNews();
     byId('shared-item-title').textContent = tx.title;
-    byId('shared-item-context').textContent = nameOf(item) + ' added this. Your part is ' + money(tx.mine, tx.currency) + ', ' + shortDate(tx.date) + '. Paid by ' + tx.payerName + '.';
+    byId('shared-item-context').textContent = linked ? 'This payment in ' + tx.account + ' is “' + item.description + '”, which ' + nameOf(item) + ' recorded. ' + (item.mode === 'paid' ? 'You paid ' + money(tx.amount, tx.currency) + ' and your part is ' + money(tx.mine, tx.currency) + '.' : 'It is a repayment of ' + money(tx.amount, tx.currency) + ', so it is not spending.') : nameOf(item) + ' added this. Your part is ' + money(tx.mine, tx.currency) + ', ' + shortDate(tx.date) + '. Paid by ' + tx.payerName + '.';
     byId('shared-item-ask').textContent = 'Tell ' + nameOf(item) + ' what it should say';
     byId('shared-item-note').value = ''; byId('shared-item-form').querySelector('details').open = false; byId('shared-item-error').classList.add('hidden');
     byId('shared-item-category').innerHTML = [...new Set(categoryNames('expense').concat(tx.category))].map(name => '<option' + (name === tx.category ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
+    byId('shared-item-remove').textContent = linked ? 'Not the same payment' : 'I wasn’t part of this';
+    for (const part of ['shared-item-category-field', 'shared-item-save']) byId(part).classList.toggle('hidden', Boolean(linked) && item.mode !== 'paid');
     byId('shared-item-modal').classList.remove('hidden');
     window.showBillLines?.(item.id, Number(item.share), item.currency);
   };
@@ -228,7 +287,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   byId('shared-item-form').addEventListener('submit', event => { event.preventDefault(); if (open) answer(() => call('set_shared_category', { p_id:open.item.id, p_category:byId('shared-item-category').value }), 'Category saved.'); });
   byId('shared-item-report').addEventListener('click', () => { if (open) { const name = nameOf(open.item); answer(() => call('report_shared_item', { p_id:open.item.id, p_note:byId('shared-item-note').value }), name + ' will see your note.'); } });
-  byId('shared-item-remove').addEventListener('click', () => { if (open) { const id = open.tx.id; closeShared(); deleteTransaction(id); } });
+  byId('shared-item-remove').addEventListener('click', () => { if (open?.item.linked) answer(() => call('unlink_shared_item', { p_id:open.item.id }), 'Separated. Your account did not move.'); else if (open) { const id = open.tx.id; closeShared(); deleteTransaction(id); } });
   const baseDelete = deleteTransaction;
   deleteTransaction = async function (id) {
     const item = itemFor(id), name = item && connectionOf(item) ? nameOf(item) : '';
@@ -284,6 +343,8 @@ document.addEventListener('DOMContentLoaded', () => {
   function describeNew() {
     const email = byId('people-new-email').value.trim();
     byId('people-new-add').textContent = email ? 'Invite and add' : 'Add';
+    const typed = byId('people-new-name').value.trim(), known = email && shared.ready ? knownPeople().find(person => samePerson(person.name, typed))?.name || '' : '';
+    if (known !== picker.offered) { picker.offered = known; offerOpening('people-new-opening', known, state.editingTransactionId).catch(() => {}); }
     byId('people-new-hint').textContent = !shared.ready ? 'They are added to your Buddi only.' : email ? 'They get an invitation in their Buddi. Buddi does not send emails yet, so let them know.' + googleNote() : 'Without an email they are only in your Buddi. With one, their part reaches theirs too.';
   }
   function openNew() {
@@ -295,7 +356,7 @@ document.addEventListener('DOMContentLoaded', () => {
     describeNew();
     byId(isEmail || !text ? 'people-new-name' : shared.ready ? 'people-new-email' : 'people-new-name').focus();
   }
-  function closeNew() { byId('people-new').classList.add('hidden'); }
+  function closeNew() { byId('people-new').classList.add('hidden'); picker.offered = null; }
   async function addNew() {
     const button = byId('people-new-add'), errorBox = byId('people-new-error'), fail = text => { errorBox.textContent = text; errorBox.classList.remove('hidden'); };
     if (button.disabled) return;
@@ -309,7 +370,8 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       if (email && !already) {
         await upsertMember((await ensureDirectGroup()).id, name);
-        await call('request_connection', { p_person:name, p_email:email, p_my_name:state.ownerName });
+        // The invitation carries the expense it came from: this one, or the one about to be saved.
+        await call('request_connection', { ...inviteValues(name, email, 'people-new-opening'), p_expense:state.editingTransactionId || null, p_writing:!state.editingTransactionId });
         const connections = await db.rpc('my_connections');
         if (!connections.error) shared.connections = connections.data || [];
         showToast('Invitation saved. ' + name + ' will see it when they sign in.');
@@ -335,6 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const faces = [...document.querySelectorAll('[data-pick][aria-pressed="false"]')], exact = faces.find(face => samePerson(face.dataset.pick, text));
     if (exact || faces.length === 1) togglePerson((exact || faces[0]).dataset.pick); else if (!faces.length) openNew();
   });
+  byId('people-new-name').addEventListener('input', describeNew);
   byId('people-new-email').addEventListener('input', () => { describeNew(); byId('people-new-error').classList.add('hidden'); });
   for (const id of ['people-new-name', 'people-new-email']) byId(id).addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addNew(); } });
   byId('people-new-add').addEventListener('click', addNew);

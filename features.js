@@ -1515,8 +1515,8 @@
     const editable = tx.kind !== 'shared_balance_adjustment', swipe = ' data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '');
     const editButton = body => editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + body + '</button>' : body;
     if (!['shared', 'shared_receivable'].includes(tx.kind)) {
-      const text = tx.kind === 'settlement_received' ? who + ' paid you ' : tx.kind === 'settlement_paid' ? 'You paid ' + who + ' ' : 'Balance adjustment ' + (effect < 0 ? '−' : '+');
-      return '<div class="movement-slim"' + swipe + '><time datetime="' + esc(tx.date) + '">' + day.toLocaleDateString('en-US', { month:'short', day:'numeric' }) + '</time><span title="' + esc(tx.title) + '">' + (isPayment(tx) ? iconTile(tx, 'flow-icon') : '') + editButton(text + '<b>' + amount + '</b>') + where + '</span>' + actions + '</div>';
+      const text = tx.kind === 'settlement_received' ? who + ' paid you ' : tx.kind === 'settlement_paid' ? 'You paid ' + who + ' ' : tx.note ? esc(tx.title) + ': ' + (effect < 0 ? 'you owe ' : who + ' owes you ') : 'Balance adjustment ' + (effect < 0 ? '−' : '+');
+      return '<div class="movement-slim"' + swipe + '><time datetime="' + esc(tx.date) + '">' + day.toLocaleDateString('en-US', { month:'short', day:'numeric' }) + '</time><span title="' + esc(tx.title) + '">' + (isPayment(tx) ? iconTile(tx, 'flow-icon') : '') + editButton(text + '<b>' + amount + '</b>') + where + (tx.kind === 'shared_balance_adjustment' && tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '') + '</span>' + actions + '</div>';
     }
     const theyPaid = tx.kind === 'shared' && tx.payerMemberId;
     const detail = tx.kind === 'shared_receivable' ? 'You lent ' + money(tx.amount, tx.currency) : (theyPaid ? who + ' paid ' : 'You paid ') + money(tx.amount, tx.currency);

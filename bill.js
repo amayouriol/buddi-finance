@@ -423,7 +423,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const { items, tax, tip, currency, payer, title, date } = ready, paidByOther = payer !== ME, account = accountFor(byId('bill-account').value);
     const shares = billShares(items, tax, tip), mine = shares.find(share => share.who === ME)?.total || 0, others = shares.filter(share => share.who !== ME), total = shares.reduce((sum, share) => sum + cents(share.total), 0) / 100;
     if (!mine) return fail('bill-error', paidByOther ? 'Nothing here is yours, so there is nothing to record.' : 'Nothing here is yours. If you paid for someone else, record it as a loan.');
-    if (!others.length && !paidByOther) return fail('bill-error', 'Everything here is yours. Choose what the others got, or record it as a personal expense.');
+    if (!others.length && !paidByOther) return fail('bill-error', 'Everything here is yours. Choose what the others got, or record it as an expense.');
     if (!paidByOther && !account) return fail('bill-error', 'Add an account in ' + currency + ' first.');
     const button = byId('bill-save');
     setBusy(button, true, 'Save');

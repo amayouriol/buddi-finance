@@ -193,7 +193,7 @@ async function loadWorkspaceData() {
     const txSplits = splitMap.get(row.id) || [];
     const ownerSplit = txSplits.find(split => split.is_owner);
     return {
-      id:row.id, title:row.description, note:row.note || '', category:row.category || '', account:own?.name || '', accountId:row.account_id, status:row.status,
+      id:row.id, title:row.description, note:row.note || '', category:row.category || '', account:own?.name || '', accountId:row.account_id, status:row.status, captureSource:row.capture_source,
       currency:row.currency, date:String(row.occurred_at).slice(0, 10), amount:Number(row.amount), usdAmount:row.usd_amount_snapshot === null || row.usd_amount_snapshot === undefined ? null : Number(row.usd_amount_snapshot),
       kind:row.type === 'shared_expense' ? 'shared' : row.type, mine:Number(ownerSplit?.share_amount ?? (row.status === 'draft' ? 0 : row.amount)),
       sourceAccountId:row.source_account_id, sourceAccount:accountFor(row.source_account_id)?.name || '',
@@ -845,7 +845,7 @@ function rowMarkup(tx) {
     : esc(tx.account || 'Personal') + ' · ' + dateLabel(tx.date);
   const incoming = tx.kind === 'settlement_received';
   const positive = incoming || tx.kind === 'income' || tx.kind === 'expense_refund' || (adjustment && tx.adjustmentDirection === 'increase');
-  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? dollarMark(tx) || 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Personal';
+  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? dollarMark(tx) || 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Expense';
   const sign = transfer || tx.status === 'draft' ? '' : positive ? '+' : '−';
   const title = esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
   const editable = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'settlement_received', 'settlement_paid', 'shared_receivable', 'expense_refund'].includes(tx.kind);
@@ -1033,7 +1033,7 @@ function csvCell(value) {
 
 function exportTransactionsCsv(rows) {
   if (!rows.length) { showToast('There are no matching transactions to export.'); return; }
-  const labels = { personal_expense:'Personal expense', income:'Income', expense_refund:'Purchase refund', shared:'Shared expense', shared_receivable:'Shared balance', shared_balance_adjustment:'Shared balance adjustment', transfer:'Transfer', balance_adjustment:'Balance adjustment', settlement_received:'Repayment received', settlement_paid:'Repayment sent' };
+  const labels = { personal_expense:'Expense', income:'Income', expense_refund:'Purchase refund', shared:'Shared expense', shared_receivable:'Shared balance', shared_balance_adjustment:'Shared balance adjustment', transfer:'Transfer', balance_adjustment:'Balance adjustment', settlement_received:'Repayment received', settlement_paid:'Repayment sent' };
   const header = ['Date', 'Type', 'Description', 'Category', 'Total amount', 'Currency', 'Account', 'From account', 'To account', 'Group', 'Paid by', 'Your share', 'Received amount', 'Received currency', 'USD value', 'With'];
   const lines = [header, ...rows.map(tx => [
     tx.date, labels[tx.kind] || tx.kind, tx.title, tx.category,
@@ -2307,7 +2307,7 @@ function syncBudgetForm() {
   field.required = custom;
   document.getElementById('budget-category-label').textContent = income ? 'Income source' : 'Category';
   document.getElementById('budget-limit-label').textContent = income ? 'Expected per month' : 'Monthly limit';
-  document.getElementById('budget-modal-help').textContent = income ? 'Set what you expect from this source each month and compare it with what comes in.' : 'Budgets track personal spending and your share of shared expenses.';
+  document.getElementById('budget-modal-help').textContent = income ? 'Set what you expect from this source each month and compare it with what comes in.' : 'Budgets track your expenses and your share of shared ones.';
   const currency = document.getElementById('budget-currency').value;
   const draft = { monthly_limit:Number(document.getElementById('budget-limit').value) || 0, month_amounts:readBudgetMonths().amounts };
   document.getElementById('budget-limit').min = specialMonths(draft).length ? '0' : '0.01';
@@ -2898,6 +2898,54 @@ function openModal(kind = 'personal_expense', groupName = '') {
   setTimeout(() => document.getElementById('description').focus(), 80);
 }
 
+// A saved record can change between these types. A transfer moves two accounts and an adjustment is not spending, so those stay as they are.
+const CHANGEABLE_TYPES = ['personal_expense', 'income', 'expense_refund', 'shared_expense'];
+const typeOf = tx => tx.kind === 'shared' ? 'shared_expense' : tx.kind;
+function limitTypeChoices(tx) {
+  const select = document.getElementById('entry-kind'), changeable = tx && CHANGEABLE_TYPES.includes(typeOf(tx));
+  select.disabled = Boolean(tx) && !changeable;
+  for (const option of select.options) option.disabled = option.hidden = Boolean(changeable) && !CHANGEABLE_TYPES.includes(option.value);
+  document.getElementById('type-change-note').classList.add('hidden');
+}
+// Says what changing the type of a saved record will do, before it is saved.
+function showTypeChange() {
+  const tx = state.transactions.find(item => item.id === state.editingTransactionId), note = document.getElementById('type-change-note');
+  if (!tx) return;
+  const from = typeOf(tx), to = state.entryKind, group = document.getElementById('group-name'), account = document.getElementById('account');
+  document.getElementById('modal-title').textContent = to === 'shared_expense' ? 'Edit shared expense' : 'Edit transaction';
+  group.readOnly = from === 'shared_expense' && to === from;
+  const unset = account.querySelector('option[value=""]');
+  if (from === 'shared_expense' && to !== from && !tx.accountId && !unset) { account.insertAdjacentHTML('afterbegin', '<option value="">Choose the account</option>'); account.value = ''; }
+  else if (to === from && unset) { unset.remove(); }
+  note.textContent = to === from ? '' : to === 'shared_expense' ? 'This same record becomes shared. Choose who it is with and check your share. What they owe you is added when you save.'
+    : from === 'shared_expense' ? 'This record stops being shared. The whole ' + money(tx.amount, tx.currency) + ' becomes ' + (to === 'personal_expense' ? 'your expense' : 'yours') + ', and what is owed for it is removed when you save.'
+    : to === 'personal_expense' ? 'This will count as money you spent.' : 'This will count as money that came into the account.';
+  note.classList.toggle('hidden', to === from);
+}
+// Rewrites one record as another type. It is a draft, which counts nowhere, until its parts are complete.
+async function rewriteEntry(id, fields, splits) {
+  const check = result => { if (result.error) throw result.error; return result.data; };
+  const now = check(await db.from('transactions').select('type').eq('id', id).single());
+  if (now.type === 'shared_expense') {
+    check(await db.from('transactions').update({ status:'draft' }).eq('id', id));
+    check(await db.from('transaction_splits').delete().eq('transaction_id', id));
+  }
+  if (!splits.length) { check(await db.from('transactions').update(fields).eq('id', id).select('id').single()); return; }
+  check(await db.from('transactions').update({ ...fields, status:'draft' }).eq('id', id).select('id').single());
+  check(await db.from('transaction_splits').insert(splits.map(split => ({ ...split, transaction_id:id }))));
+  if (fields.status !== 'draft') check(await db.from('transactions').update({ status:fields.status, confirmed_at:fields.confirmed_at }).eq('id', id).select('id').single());
+}
+async function changeEntryType(id, fields, splits) {
+  const [row, parts] = await Promise.all([db.from('transactions').select('*').eq('id', id).single(), db.from('transaction_splits').select('group_id, group_member_id, is_owner, share_amount').eq('transaction_id', id)]);
+  if (row.error || parts.error) throw row.error || parts.error;
+  const before = Object.fromEntries(['type', 'status', 'description', 'occurred_at', 'amount', 'currency', 'category', 'account_id', 'group_id', 'payer_member_id', 'usd_amount_snapshot', 'confirmed_at'].map(key => [key, row.data[key]]));
+  try { await rewriteEntry(id, { ...fields, status:'posted', confirmed_at:new Date().toISOString() }, splits); }
+  catch (error) {
+    try { await rewriteEntry(id, before, parts.data); }
+    catch { await loadWorkspaceData().then(renderAll).catch(() => {}); throw new Error('The connection failed halfway, so this record may show as “Needs split”. Nothing is lost: open it and save it again.'); }
+    throw error;
+  }
+}
 function openTransactionEdit(transactionId) {
   const tx = state.transactions.find(item => item.id === transactionId);
   if (!tx) return;
@@ -2905,7 +2953,7 @@ function openTransactionEdit(transactionId) {
   if (!['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'expense_refund'].includes(tx.kind)) return;
   state.editingTransactionId = tx.id;
   openModal(tx.kind === 'shared' ? 'shared' : tx.kind);
-  document.getElementById('entry-kind').disabled = true;
+  limitTypeChoices(tx);
   document.getElementById('modal-title').textContent = tx.kind === 'shared' ? 'Edit shared expense' : 'Edit transaction';
   document.getElementById('description').value = tx.title;
   document.getElementById('amount').value = Number(tx.amount).toFixed(2);
@@ -2965,7 +3013,7 @@ function closeModal() {
   document.getElementById('transaction-modal').classList.add('hidden');
   document.body.style.overflow = '';
   document.getElementById('expense-form').reset();
-  document.getElementById('entry-kind').disabled = false;
+  limitTypeChoices(null);
   document.getElementById('group-name').readOnly = false;
   document.querySelector('.voice-entry').classList.remove('hidden');
   document.querySelector('.ai-privacy-note').classList.remove('hidden');
@@ -3081,11 +3129,11 @@ function updateSplitPreview() {
   if (allMine && total > 0 && !state.myShareEdited) mineField.value = total.toFixed(2);
   if (allMine && payer && total > 0 && Math.abs(Number(mineField.value || 0) - total) < 0.005) { preview.textContent = 'All of it is your expense: ' + money(total) + ' · paid by ' + payer + ' · you owe ' + money(total) + ' to ' + payer + '. Your personal account does not move.'; return; }
   if (!total || !names.length || mine <= 0 || mine >= total) { preview.textContent = other ? 'Enter the total and who paid. If all of it was yours, make your share the full amount.' : 'Enter a total, at least one person, and your share to preview the split.'; return; }
-  if (other && !payer) { preview.textContent = 'Your personal expense: ' + money(mine) + '. Add who paid to see the balance.'; return; }
-  if (other) { preview.textContent = 'Your personal expense: ' + money(mine) + ' · paid by ' + payer + ' · you owe ' + money(mine) + ' to ' + payer + '. Your personal account does not move.'; return; }
+  if (other && !payer) { preview.textContent = 'Your expense: ' + money(mine) + '. Add who paid to see the balance.'; return; }
+  if (other) { preview.textContent = 'Your expense: ' + money(mine) + ' · paid by ' + payer + ' · you owe ' + money(mine) + ' to ' + payer + '. Your personal account does not move.'; return; }
   const shares = sharesOfOthers(total - mine, names, state.transactions.find(tx => tx.id === state.editingTransactionId));
   const low = Math.min(...shares), high = Math.max(...shares);
-  preview.textContent = 'Your personal expense: ' + money(mine) + ' · ' + money(total) + ' leaves your account · each other person owes ' + (low === high ? money(low) : money(low) + '–' + money(high)) + '.';
+  preview.textContent = 'Your expense: ' + money(mine) + ' · ' + money(total) + ' leaves your account · each other person owes ' + (low === high ? money(low) : money(low) + '–' + money(high)) + '.';
 }
 
 async function upsertMember(groupId, name) {
@@ -3233,6 +3281,29 @@ async function saveTransaction(event) {
   try {
     const editing = state.transactions.find(tx => tx.id === state.editingTransactionId);
     if (state.editingTransactionId && !editing) throw new Error('This transaction is no longer available. Refresh and try again.');
+    // A draft left by a change that did not finish is completed the same way.
+    if (editing && (typeOf(editing) !== type || (editing.kind === 'shared' && editing.status === 'draft' && editing.captureSource !== 'import'))) {
+      if (![typeOf(editing), type].every(kind => CHANGEABLE_TYPES.includes(kind))) throw new Error('This record cannot change to that type. Delete it and add it again.');
+      const currency = shared && paidByOther ? editing.currency : account.currency;
+      const fields = { type, description:title, occurred_at:date + 'T12:00:00', amount, currency, account_id:shared && paidByOther ? null : account.id, group_id:null, payer_member_id:null, ...usdValueAfterEdit(editing, amount, currency),
+        category:type === 'income' ? document.getElementById('income-category').value || 'Other income' : category || (type === 'expense_refund' ? 'Purchase refund' : 'Other expense') };
+      let splits = [];
+      if (shared) {
+        const group = await findOrCreateGroup(groupName, paidByOther ? names.concat([payerName]) : names), memberRows = [];
+        for (const name of names) memberRows.push(await upsertMember(group.id, name));
+        const parts = splitCents(amount - mine, memberRows.length);
+        fields.group_id = group.id;
+        fields.payer_member_id = paidByOther ? (await upsertMember(group.id, payerName)).id : null;
+        splits = [{ group_id:group.id, is_owner:true, group_member_id:null, share_amount:mine }, ...memberRows.map((member, index) => ({ group_id:group.id, is_owner:false, group_member_id:member.id, share_amount:parts[index] }))];
+      }
+      const same = typeOf(editing) === type;
+      await changeEntryType(editing.id, fields, splits);
+      await loadWorkspaceData();
+      renderAll();
+      closeModal();
+      showToast(shared ? 'Now a shared expense. Balances updated.' : same ? 'Transaction updated.' : 'Type changed. Balances updated.');
+      return;
+    }
     if (editing?.kind === 'shared') {
       const existingGroup = groupFor(editing.groupId);
       if (!existingGroup || (isDirectGroup(existingGroup) ? groupName !== '' : existingGroup.name.toLowerCase() !== groupName.toLowerCase())) throw new Error('The shared group changed. Refresh and try again.');
@@ -3676,7 +3747,7 @@ document.getElementById('close-settlement-modal').addEventListener('click', clos
 document.getElementById('cancel-settlement-modal').addEventListener('click', closeSettlementModal);
 document.getElementById('settlement-modal').addEventListener('click', event => { if (event.target.id === 'settlement-modal') closeSettlementModal(); });
 document.getElementById('settlement-form').addEventListener('submit', saveSettlement);
-document.getElementById('entry-kind').addEventListener('change', event => setKind(event.target.value));
+document.getElementById('entry-kind').addEventListener('change', event => { setKind(event.target.value); showTypeChange(); });
 document.getElementById('source-account').addEventListener('change', updateTransferDestinationOptions);
 document.getElementById('destination-account').addEventListener('change', syncReceivedAmount);
 document.getElementById('dollar-mark').addEventListener('change', () => { state.dollarMarkSet = true; });
@@ -4139,6 +4210,9 @@ function applyAiDraft(draft) {
   draft = { ...draft, participants:(draft.participants || []).map(same), payerName:same(draft.payerName) };
   const filled = [];
   document.querySelectorAll('.ai-filled').forEach(node => node.classList.remove('ai-filled'));
+  // While a saved record is open, audio can only move it between the types it may change to.
+  const open = state.transactions.find(tx => tx.id === state.editingTransactionId);
+  if (open && draft.transactionType !== typeOf(open) && ![typeOf(open), draft.transactionType].every(kind => CHANGEABLE_TYPES.includes(kind))) draft.transactionType = typeOf(open);
   if (['personal_expense', 'income', 'transfer', 'balance_adjustment', 'shared_expense'].includes(draft.transactionType)) {
     setKind(draft.transactionType);
     fillByAi('entry-kind', draft.transactionType, filled, 'type');

@@ -4038,6 +4038,78 @@ function handleSpokenDebt(draft) {
   box.classList.remove('hidden');
   return true;
 }
+// Dates said out loud, in English or Spanish, worked out from this person's own today. A day without a year is the closest one.
+const DATE_MONTHS = { january:1, jan:1, enero:1, ene:1, february:2, feb:2, febrero:2, march:3, marzo:3, april:4, apr:4, abril:4, abr:4, may:5, mayo:5, june:6, jun:6, junio:6, july:7, jul:7, julio:7, august:8, aug:8, agosto:8, september:9, sept:9, sep:9, septiembre:9, setiembre:9, october:10, oct:10, octubre:10, november:11, nov:11, noviembre:11, december:12, dec:12, diciembre:12, dic:12 };
+const DATE_WEEKDAYS = { sunday:0, domingo:0, monday:1, lunes:1, tuesday:2, martes:2, wednesday:3, miercoles:3, thursday:4, jueves:4, friday:5, viernes:5, saturday:6, sabado:6 };
+const DATE_COUNTS = { un:1, una:1, a:1, an:1, one:1, uno:1, two:2, dos:2, three:3, tres:3, four:4, cuatro:4, five:5, cinco:5, six:6, seis:6, seven:7, siete:7, eight:8, ocho:8, nine:9, nueve:9, ten:10, diez:10 };
+const DATE_DAYS = Object.assign({ primero:1, primer:1, first:1, second:2, third:3, fourth:4, fifth:5, sixth:6, seventh:7, eighth:8, ninth:9, tenth:10 },
+  Object.fromEntries('uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve veinte veintiuno veintidos veintitres veinticuatro veinticinco veintiseis veintisiete veintiocho veintinueve treinta'.split(' ').map((word, index) => [word, index + 1])),
+  Object.fromEntries('eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ').map((word, index) => [word, index + 11])),
+  { 'twenty first':21, 'twenty second':22, 'twenty third':23, 'twenty fourth':24, 'twenty fifth':25, 'twenty sixth':26, 'twenty seventh':27, 'twenty eighth':28, 'twenty ninth':29, thirtieth:30, 'thirty first':31, 'treinta y uno':31 });
+function spokenDate(transcript, today = localToday()) {
+  // Amounts go first, so "in December $20" is not December 20.
+  const plain = String(transcript || '').replace(/(?:us)?\$\s?\d[\d.,]*|\bs\/\.?\s?\d[\d.,]*|\b\d[\d,]*\.\d{1,2}\b|\b\d[\d.,]*\s?(?:dollars?|bucks|cents|d[oó]lares|soles|sol|lucas|usd|pen|%|percent|por ciento)/gi, ' xx ');
+  const said = spokenWords(plain), found = [];
+  const [year, month, day] = today.split('-').map(Number);
+  const iso = (y, m, d) => { const date = new Date(Date.UTC(y, m - 1, d)); return date.getUTCMonth() === (m - 1 + 1200) % 12 && date.getUTCDate() === d ? date.toISOString().slice(0, 10) : ''; };
+  const back = days => new Date(Date.UTC(year, month - 1, day - days)).toISOString().slice(0, 10);
+  const away = date => Math.abs(Date.parse(date) - Date.parse(today));
+  const oneOf = list => Object.keys(list).sort((a, b) => b.length - a.length).join('|');
+  const number = (text, words) => words[text] || parseInt(text, 10) || 0;
+  let rest = said;
+  // Each phrase is taken out once read, so "the day before yesterday" is not also "yesterday".
+  const take = (pattern, read) => { rest = rest.replace(new RegExp(pattern, 'g'), (...match) => { const date = read(match); if (!date) return match[0]; found.push({ date, at:said.indexOf(match[0].trim()) }); return ' | '; }); };
+  const dayWord = '(\\d{1,2}(?: ?(?:st|nd|rd|th|ro|ero|er|o))?|' + oneOf(DATE_DAYS) + ')', monthWord = '(' + oneOf(DATE_MONTHS) + ')', weekday = '(' + oneOf(DATE_WEEKDAYS) + ')', count = '(\\d{1,2}|' + oneOf(DATE_COUNTS) + ')';
+  const dated = (d, m, y) => y ? iso(y, m, d) : [year - 1, year, year + 1].map(y => iso(y, m, d)).filter(Boolean).sort((a, b) => away(a) - away(b))[0] || '';
+  // 2026-12-16 is one date. 12/16 can only be one date; 3/4 can be two, so it is left for the person to check.
+  let unclear = false;
+  for (const match of plain.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b|\b(\d{1,2})[/](\d{1,2})(?:[/](\d{4}|\d{2}))?\b/g)) {
+    let date = '';
+    if (match[1]) date = iso(+match[1], +match[2], +match[3]);
+    else {
+      const a = +match[4], b = +match[5], y = match[6] ? +match[6] + (match[6].length === 2 ? 2000 : 0) : 0;
+      if (a >= 1 && b >= 1 && (a === b || a > 12 || b > 12)) date = a > 12 ? dated(a, b, y) : dated(b, a, y);
+      else if (match[6]) unclear = true;
+    }
+    if (date) { found.push({ date, at:match.index }); rest = rest.replace(spokenWords(match[0]), ' | '); }
+  }
+  take('\\b' + dayWord + ' (?:de |of |del )?(?:mes de )?' + monthWord + '(?: (?:de |del |of )?(20\\d{2}))?\\b', m => dated(number(m[1], DATE_DAYS), DATE_MONTHS[m[2]], +m[3]));
+  take('\\b' + monthWord + ' (?:the )?' + dayWord + '(?: (?:de |del |of )?(20\\d{2}))?\\b', m => dated(number(m[2], DATE_DAYS), DATE_MONTHS[m[1]], +m[3]));
+  take('\\b(?:the )?day before yesterday\\b|\\banteayer\\b|\\bantes de ayer\\b|\\bantier\\b|\\bantes de anoche\\b|\\banteanoche\\b', () => back(2));
+  take('\\byesterday\\b|\\blast night\\b|\\bayer\\b|\\banoche\\b', () => back(1));
+  take('\\bhace ' + count + ' (dia|semana|mes)(?:e?s)?\\b|\\b' + count + ' (day|week|month)s? ago\\b', m => {
+    const many = number(m[1] || m[3], DATE_COUNTS), unit = m[2] || m[4];
+    if (!many) return '';
+    if (!/^m/.test(unit)) return back(many * (/^[sw]/.test(unit) ? 7 : 1));
+    const first = new Date(Date.UTC(year, month - 1 - many, 1)), last = new Date(Date.UTC(year, month - many, 0)).getUTCDate();
+    return iso(first.getUTCFullYear(), first.getUTCMonth() + 1, Math.min(day, last));
+  });
+  const now = new Date(Date.UTC(year, month - 1, day)).getUTCDay(), since = name => (now - DATE_WEEKDAYS[name] + 7) % 7 || 7;
+  // "Saturday of last week" is the one in the calendar week before this one, which starts on Monday.
+  const lastWeek = name => back((now + 6) % 7 + 7 - (DATE_WEEKDAYS[name] + 6) % 7);
+  take('\\b(?:el |on )?' + weekday + ' (?:de la semana pasada|of last week|last week)\\b', m => lastWeek(m[1]));
+  take('\\b(?:el |on )?(?:the )?(?:proximo |next )' + weekday + '\\b|\\b(?:el )?' + weekday + ' (?:que viene|proximo)\\b', m => back(since(m[1] || m[2]) - 7 || -7));
+  take('\\bel ' + weekday + ' antepasado\\b|\\bthe ' + weekday + ' before last\\b', m => back(since(m[1] || m[2]) + 7));
+  take('(?:\\b(?:el|este|del)(?: dia)?(?: ultimo| pasado)?|\\bultimo|\\bpasado|\\b(?:on|this|from)(?: the)?(?: last| past| previous)?|\\b(?:last|past|previous)|^(?:(?:ok|okay|so|hey|bueno|ya) )*) ?' + weekday + '(?! s\\b)(?: pasado)?\\b|(?<!\\b(?:black|cyber|good|holy|taco) )\\b' + weekday + '(?= (?:i|we|night|morning|afternoon|evening|pasado)\\b|$)', m => back(since(m[1] || m[2])));
+  take('\\b(?:today|tonight|hoy|esta (?:manana|tarde|noche)|this (?:morning|afternoon|evening))\\b', () => today);
+  take('\\btomorrow\\b|(?<!\\b(?:la|esta|de|en|una) )\\bmanana\\b', () => back(-1));
+  // "El 16", "on the 16th": the last one that has already come.
+  const lately = d => { for (let step = 0; step < 3; step++) { const date = iso(year, month - step, d); if (date && date <= today) return date; } return ''; };
+  take('\\b(?:el(?: dia)?|del dia) ' + dayWord + '(?= *(?:\\||$)| (?:gaste|pague|compre|fui|fue|hice|me|le|les|nos|transferi|pase|recibi|cobre|en|a|al|por|con|y|del mes|de este mes)\\b)', m => lately(number(m[1], DATE_DAYS)));
+  take('\\b(?:on|from) the (\\d{1,2} ?(?:st|nd|rd|th)|' + oneOf(DATE_DAYS) + ')\\b(?! (?:of|floor|time|street|st|ave|avenue)\\b)', m => lately(number(m[1], DATE_DAYS)));
+  const dates = [...new Set(found.sort((a, b) => a.at - b.at).map(item => item.date))];
+  if (!dates.length) unclear = unclear || new RegExp('\\b(?:last week|semana pasada|weekend|fin de semana|the other day|el otro dia|(?:el|last|on) ' + weekday + ')\\b').test(rest);
+  return { date:dates[0] || '', several:dates.length > 1, unclear, dates };
+}
+const longDate = date => new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', month:'short', day:'numeric', ...(date.slice(0, 4) === localToday().slice(0, 4) ? {} : { year:'numeric' }) });
+// What was said wins over the AI's date. When neither is clear, say so instead of leaving today in silence.
+function dateFromSpeech(draft) {
+  const spoken = spokenDate(draft.transcript), given = /^\d{4}-\d{2}-\d{2}$/.test(draft.date || '') ? draft.date : '';
+  const date = spoken.several && spoken.dates.includes(given) ? given : spoken.date || given;
+  const note = spoken.several ? 'You said more than one date. Buddi used ' + longDate(date) + '. ' : date && date !== localToday() ? 'Date: ' + longDate(date) + '. ' : !date && spoken.unclear ? 'Buddi did not catch the date and left today. Please check it. ' : '';
+  return { ...draft, date, dateNote:note };
+}
+
 // "I moved all the money in BCP": the balance is worked out here, from the records in Buddi, and never sent to the AI.
 function saysWholeBalance(transcript, transfer) {
   const said = spokenWords(transcript);
@@ -4138,12 +4210,12 @@ async function requestAiDraft(payload) {
       throw new Error(message);
     }
     if (run !== voiceCapture.run) return;
-    const draft = result.data?.draft;
-    if (!draft) throw new Error('No draft was returned.');
+    if (!result.data?.draft) throw new Error('No draft was returned.');
+    const draft = dateFromSpeech(result.data.draft);
     if (handleSpokenDebt(draft)) return;
     const filled = applyAiDraft(draft);
     const missing = unknownAccount(draft), picked = accountFor(document.getElementById('account').value);
-    const question = (missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' + (picked && draft.transactionType !== 'transfer' ? 'Buddi chose ' + picked.name + ' instead. ' : '') : '') + (filled.note || '') + (draft.clarifyingQuestion && !(filled.note && /amount|how much|monto|cu[aá]nto/i.test(draft.clarifyingQuestion)) ? draft.clarifyingQuestion + ' ' : '');
+    const question = (missing ? 'You said “' + missing + '”, but you have no account with that name in Buddi. ' + (picked && draft.transactionType !== 'transfer' ? 'Buddi chose ' + picked.name + ' instead. ' : '') : '') + (draft.dateNote || '') + (filled.note || '') + (draft.clarifyingQuestion && !(draft.date && /\b(date|when|fecha|cu[aá]ndo)\b/i.test(draft.clarifyingQuestion)) && !(filled.note && /amount|how much|monto|cu[aá]nto/i.test(draft.clarifyingQuestion)) ? draft.clarifyingQuestion + ' ' : '');
     if (!filled.length) { setAiState('error', question + 'AI could not fill any field. Tap the mic to try again, or fill it by hand.'); return; }
     setAiState('done', 'Filled by AI: ' + filled.join(', ') + '. ' + question + 'Check the fields below, then save.');
     const transcript = document.getElementById('voice-transcript');

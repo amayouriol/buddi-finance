@@ -253,7 +253,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (inside) tax = 0;
     bill.printed = printed && !close(sum + tax + tip) && !close(sum + tax) ? printed : 0;
     if (!tip && read?.tipPercent) tip = Math.round(sum * read.tipPercent) / 100;
-    byId('bill-name').value = byId('bill-place').value.trim() || capitals(read?.merchant || ''); byId('bill-date').value = read?.date || localToday();
+    byId('bill-name').value = byId('bill-place').value.trim() || capitals(read?.merchant || ''); byId('bill-date').value = read?.date || spokenDate([byId('bill-words').value, read?.transcript].filter(Boolean).join('. ')).date || localToday();
     byId('bill-tax').value = tax ? tax.toFixed(2) : ''; byId('bill-tip').value = tip ? tip.toFixed(2) : '';
     byId('bill-tax-note').classList.toggle('hidden', !inside);
     byId('bill-category').innerHTML = [...document.getElementById('category').options].map(option => '<option>' + esc(option.value || option.text) + '</option>').join('');

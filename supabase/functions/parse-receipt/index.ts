@@ -1,4 +1,5 @@
-const allowedOrigins = new Set(['http://127.0.0.1:3000', 'http://localhost:3000']);
+import { corsHeaders, isSignedIn } from '../_shared/access.ts';
+
 const categories = ['Groceries', 'Eating Out', 'Transport', 'House', 'Fun', 'Life style', 'Utilities', 'Other expense', 'unknown'];
 const currencies = ['USD', 'PEN', 'unknown'];
 
@@ -15,17 +16,6 @@ const schema = {
   required: ['description', 'amount', 'currency', 'category', 'date', 'clarifying_question'],
 };
 
-function headersFor(origin: string | null) {
-  const allowedOrigin = origin && allowedOrigins.has(origin) ? origin : 'http://127.0.0.1:3000';
-  return {
-    'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Content-Type': 'application/json',
-    'Vary': 'Origin',
-  };
-}
-
 function jsonResponse(body: unknown, status: number, headers: Record<string, string>) {
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -34,10 +24,21 @@ function cleanText(value: unknown, maxLength = 120) {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
 }
 
+// The REST response lists steps; output_text only exists in Google's SDKs.
+function outputText(result: any): string {
+  if (typeof result?.output_text === 'string') return result.output_text;
+  return (Array.isArray(result?.steps) ? result.steps : [])
+    .filter((step: any) => step?.type === 'model_output')
+    .flatMap((step: any) => Array.isArray(step.content) ? step.content : [])
+    .map((part: any) => part?.type === 'text' && typeof part.text === 'string' ? part.text : '')
+    .join('');
+}
+
 Deno.serve(async request => {
-  const headers = headersFor(request.headers.get('origin'));
+  const headers = corsHeaders(request.headers.get('origin'));
   if (request.method === 'OPTIONS') return new Response('ok', { headers });
   if (request.method !== 'POST') return jsonResponse({ error: 'Use POST to request a receipt draft.' }, 405, headers);
+  if (!await isSignedIn(request)) return jsonResponse({ error: 'Sign in to use the AI.' }, 401, headers);
 
   let body: { mimeType?: unknown; imageBase64?: unknown };
   try { body = await request.json(); }
@@ -87,8 +88,9 @@ Return JSON matching the requested schema, with no commentary outside JSON.`;
     }
 
     const result = await upstream.json();
-    if (typeof result.output_text !== 'string') return jsonResponse({ error: 'The AI service returned no receipt draft. Enter the details manually.' }, 502, headers);
-    const parsed = JSON.parse(result.output_text);
+    const output = outputText(result);
+    if (!output) return jsonResponse({ error: 'The AI service returned no receipt draft. Enter the details manually.' }, 502, headers);
+    const parsed = JSON.parse(output);
     const amount = Number(parsed.amount);
     const draft = {
       description: cleanText(parsed.description),

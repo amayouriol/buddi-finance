@@ -8,3 +8,4 @@ Thumbs.db
 
 # Owner-specific import rules
 importer.local.js
+*.local.sql

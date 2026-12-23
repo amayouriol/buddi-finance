@@ -33,14 +33,14 @@ The current delivery order and future commit checkpoints are in [IMPLEMENTATION_
 - Personal income, same-currency transfers, and balance adjustments in the transaction ledger
 - Partial and full shared-balance repayments, recorded against a personal account without changing expense totals
 - Currency-aware balances and spending charts that keep USD and PEN separate without inventing exchange rates
-- Monthly category budgets in USD or PEN with edit/delete controls and progress based on personal spending plus the owner's share of shared expenses
+- Monthly budgets by spending category and income source in USD or PEN, with different amounts for specific months, a yearly view that adds up the months, one table to edit them all, and progress based on personal spending plus the owner's share of shared expenses
 - Transaction search and type/currency/date filters, with CSV export of the matching rows
 - Local Excel/CSV history preview with normalized expense/income/adjustment rows, paired-transfer checks, and account-mapping warnings; preview does not write to Supabase
 - Edit posted personal expenses, income, balance adjustments, transfers, shared expenses, and repayments. Shared-expense edits update the bill and split rows atomically; repayment edits keep the related balance and account movement in sync.
 
 ## Run it
 
-Start Docker Desktop and the local Supabase stack from this repository with `supabase start`, then apply pending migrations with `supabase migration up`. Serve this folder on loopback port 3000 with `python -m http.server 3000 --bind 127.0.0.1` and open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a supported phone browser, use its Add to Home Screen or Install option. Enter an email, open [Mailpit](http://127.0.0.1:54324), and enter the one-time code shown in the message. The Supabase JavaScript client loads from jsDelivr, so sign-in and data access need internet and a reachable Supabase server. The service worker caches the app shell; it does not queue offline changes. The app and database remain local; this does not connect a hosted Supabase project.
+Start Docker Desktop and the local Supabase stack from this repository with `supabase start`, then apply pending migrations with `supabase migration up`. Serve this folder on loopback port 3000 with `python -m http.server 3000 --bind 127.0.0.1` and open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a supported phone browser, use its Add to Home Screen or Install option. Enter an email, open [Mailpit](http://127.0.0.1:54324), and enter the one-time code shown in the message. The Supabase JavaScript client is bundled in `assets/vendor`; sign-in and data access need a reachable Supabase server. The service worker caches the app shell; it does not queue offline changes. The app and database remain local; this does not connect a hosted Supabase project.
 
 ## Important prototype boundaries
 
@@ -58,4 +58,4 @@ The intended product model keeps personal financial accounts and categories sepa
 
 ## Stack
 
-Vanilla HTML, CSS, and JavaScript, with Supabase JS loaded from jsDelivr in the browser.
+Vanilla HTML, CSS, and JavaScript, with a pinned copy of Supabase JS in `assets/vendor`.

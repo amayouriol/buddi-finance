@@ -176,7 +176,7 @@
             <label class="field-label" id="group-name-field">Group<input name="group" id="group-name" list="group-options" placeholder="e.g. Home or Perú Spotify" /><datalist id="group-options"></datalist></label>
             <div class="people-picker" id="people-picker" role="group" aria-labelledby="people-picker-title">
               <label class="field-label"><span id="people-picker-title">With whom?</span><input type="search" id="people-find" placeholder="Search a name, or type a new one" autocomplete="off" maxlength="120" /></label>
-              <div class="group-faces" id="people-faces"></div>
+              <div class="group-faces" id="people-faces"></div><p class="paid-line" id="paid-line"></p>
               <div class="people-new hidden" id="people-new">
                 <div class="form-row"><label class="field-label">Name<input id="people-new-name" maxlength="60" autocomplete="off" /></label><label class="field-label" id="people-new-email-field">Email (optional)<input id="people-new-email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" autocomplete="off" /></label></div>
                 <p id="people-new-hint"></p><div class="opening-choice hidden" id="people-new-opening"></div>
@@ -187,7 +187,9 @@
             </div>
             <div class="form-row"><label class="field-label">Who paid?<select name="payer" id="shared-payer"><option value="you">You</option><option value="someone-else">Someone else</option></select></label><label class="field-label hidden" id="payer-name-field">Paid by<input name="payer-name" id="payer-name" list="people-options" placeholder="Person's name" /></label><label class="field-label hidden" id="shared-currency-field">Currency<select id="shared-currency"><option value="USD">USD · US Dollar</option><option value="PEN">PEN · Peruvian Sol</option></select></label></div>
             <label class="field-label picker-source" id="friends-field" aria-hidden="true">People sharing<input name="friends" id="friends" tabindex="-1" placeholder="Names, separated by commas" /></label>
-            <label class="field-label">Your share <small class="field-hint">Split equally by default; edit to adjust your part.</small><input name="my-share" id="my-share" type="number" min="0" step="0.01" placeholder="Calculated from the total" /></label><button type="button" class="text-link split-equally hidden" id="split-equally">Split equally</button>
+            <div class="split-how" id="split-how"><span>How to split</span><div class="split-modes" role="group" aria-label="How to split"><button type="button" data-split-mode="equal" class="active" aria-pressed="true">Equally</button><button type="button" data-split-mode="exact" aria-pressed="false">Amounts</button><button type="button" data-split-mode="percent" aria-pressed="false">Percent</button><button type="button" data-split-mode="shares" aria-pressed="false">Parts</button><button type="button" data-split-mode="fixed" aria-pressed="false">Fixed + the rest</button></div><small class="field-hint hidden" id="split-hint"></small></div>
+            <div class="split-table hidden" id="split-table"></div><p class="split-question hidden" id="split-question" role="alert"></p><p class="split-status hidden" id="split-status" role="status"></p>
+            <label class="field-label" id="my-share-field">Your share <small class="field-hint">Split equally by default; edit to adjust your part.</small><input name="my-share" id="my-share" type="number" min="0" step="0.01" placeholder="Calculated from the total" /></label><button type="button" class="text-link split-equally hidden" id="split-equally">Split equally</button>
             <button type="button" class="text-link hidden" id="bill-saved">See who got what</button><div class="split-preview" id="split-preview">Enter the total, group, and people sharing to preview the split.</div>
           </div>
           <div class="form-error hidden" id="form-error"></div>
@@ -357,6 +359,7 @@
     <script src="../importer.local.js" onerror="this.remove()"></script>
     <script src="../icons.js?v=20261224-landing"></script>
     <script src="../app.js?v=20261224-landing"></script>
+    <script src="../split.js?v=20261224-landing"></script>
     <script src="../google-login.js?v=20261224-landing"></script>
     <script src="../features.js?v=20261224-landing"></script>
     <script src="../connections.js?v=20261224-landing"></script>

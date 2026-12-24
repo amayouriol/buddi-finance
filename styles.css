@@ -995,3 +995,28 @@ button.dash-bar:hover{background:#F1F3F5}.dash-bar.is-on{background:#F4FBD0}.das
 .money-sum .is-in strong{background:#DDF3E6;color:#157A4A;border-radius:8px;padding:2px 8px}.money-sum .is-out strong{background:#FCE4DE;color:#C23B22;border-radius:8px;padding:2px 8px}
 .money-sum .is-kept strong{background:#D4F038;color:#121417;border-radius:8px;padding:2px 8px}.money-sum .is-short strong{background:#FCE4DE;color:#C23B22;border-radius:8px;padding:2px 8px}
 .money-line>small{display:block;margin-top:10px;font-size:12px;color:#4B5563}
+
+/* Shared expense: how it is divided */
+.split-how{display:grid;gap:8px;margin:0 0 12px}.split-how>span{font-size:12px;font-weight:700;color:#3E4654}
+.split-modes{display:flex;flex-wrap:wrap;gap:6px}.split-modes button{min-height:40px;padding:0 14px;border:1px solid #DDE1E6;border-radius:999px;background:#fff;color:#3E4654;font-size:13px;font-weight:600}.split-modes button.active{background:#121417;border-color:#121417;color:#fff}
+.split-table{display:grid;gap:8px;margin:0 0 10px}
+.split-row{display:grid;grid-template-columns:minmax(70px,1fr) minmax(90px,120px) auto;gap:8px;align-items:center;padding:8px 10px;border:1px solid #DDE1E6;border-radius:10px;background:#fff}
+.split-row .split-name{font-size:13px;font-weight:700;color:#121417;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.split-row input[type=number]{height:40px;min-width:0;border:1px solid #DDE1E6;border-radius:8px;padding:0 10px;font-size:15px;text-align:right}
+.split-row .split-result{font-size:12px;color:#64748B;white-space:nowrap;text-align:right;min-width:64px}
+.split-row .split-join{grid-column:1 / -1;display:flex;align-items:center;gap:10px;min-height:40px;font-size:13px;color:#3E4654}.split-row .split-join input{width:22px;height:22px;accent-color:#121417}
+.split-status{margin:0 0 10px;padding:9px 12px;border-radius:8px;font-size:13px;font-weight:600;background:#FCE4DE;color:#C23B22}.split-status.good{background:#DDF3E6;color:#157A4A}
+.split-question{margin:0 0 10px;padding:10px 12px;border-radius:8px;font-size:13px;background:#FFF6D6;color:#6b5200}
+
+/* One row of faces: who shares, how much each one takes, and who paid */
+.payer-source{display:none!important}
+.people-picker .group-faces{gap:14px 10px}
+.face-cell{position:relative;display:flex;flex-direction:column;align-items:center;width:72px}
+.face-cell .group-face{width:100%}
+.face-amount{font-style:normal;font-size:12px;font-weight:700;color:#121417;min-height:16px;margin-top:3px;white-space:nowrap}
+.payer-pip{position:absolute;top:-6px;right:2px;width:28px;height:28px;display:grid;place-items:center;padding:0;border:1.5px solid #DDE1E6;border-radius:50%;background:#fff;color:#94A3B8}
+.payer-pip svg{width:16px;height:16px}.payer-pip.is-payer{background:#D4F038;border-color:#121417;color:#121417}
+.payer-pip:focus-visible{outline:2px solid #121417;outline-offset:2px}
+.group-face.is-you .friend-avatar{background:#121417;color:#D4F038}
+.paid-line{margin:6px 0 0;font-size:12px;color:#64748B}.paid-line:empty{display:none}
+.split-row .split-result{display:none}.split-row{grid-template-columns:minmax(70px,1fr) minmax(90px,120px)}

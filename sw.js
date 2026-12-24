@@ -1,10 +1,11 @@
-const CACHE_NAME = 'buddi-shell-v125';
+const CACHE_NAME = 'buddi-shell-v126';
 const APP_SHELL = [
   './app/',
   './app/index.html',
   './styles.css?v=20261224-landing',
   './icons.js?v=20261224-landing',
   './app.js?v=20261224-landing',
+  './split.js?v=20261224-landing',
   './google-login.js?v=20261224-landing',
   './features.js?v=20261224-landing',
   './connections.js?v=20261224-landing',

@@ -3012,6 +3012,7 @@ function openModal(kind = 'personal_expense', groupName = '') {
   document.body.style.overflow = 'hidden';
   document.querySelector('#expense-form button[type="submit"]').innerHTML = 'Save transaction <span>→</span>';
   state.myShareEdited = false; state.myShareAll = false; state.dollarMarkSet = false;
+  resetSplit();
   setKind(kind);
   document.getElementById('date').value = localToday();
   renderGroupOptions();
@@ -3108,6 +3109,11 @@ function openTransactionEdit(transactionId) {
     state.myShareAll = Math.abs(tx.mine - tx.amount) < 0.005;
     const parts = tx.splits.map(split => Number(split.share_amount));
     state.myShareEdited = Math.abs(tx.mine - equalShare(tx.amount)) >= 0.015 || (parts.length > 1 && Math.max(...parts) - Math.min(...parts) >= 0.015);
+    if (parts.length > 1 && Math.max(...parts) - Math.min(...parts) >= 0.015) {
+      state.split.mode = 'exact';
+      state.split.values[''] = { value:Number(tx.mine).toFixed(2), joins:false };
+      for (const split of tx.splits) { const name = memberFor(split.group_member_id)?.display_name; if (name) state.split.values[splitKey(name)] = { value:Number(split.share_amount).toFixed(2), joins:false }; }
+    }
     updateSplitPreview();
   } else if (tx.kind === 'transfer') {
     document.getElementById('source-account').innerHTML = accountsForEdit(tx).map(account => '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>').join('');
@@ -3149,6 +3155,7 @@ function closeModal() {
   clearReceiptSelection();
   document.getElementById('form-error').classList.add('hidden');
   state.myShareEdited = false;
+  resetSplit();
   state.onboardingFinishing = false;
   setKind('personal_expense');
   renderAccounts();
@@ -3237,9 +3244,84 @@ function sharesOfOthers(rest, names, editing) {
   return parts.map(part => part / 100);
 }
 const equalShare = total => Math.round(total * 100 / (participantNames().length + 1)) / 100;
+// ---- How the expense is divided: equally, by amounts, percentages, parts, or fixed amounts plus the rest shared equally.
+// "Equally" keeps the original "Your share" field. The other ways fill one row per person and only save when the parts add up to the total.
+const splitKey = name => name.trim().toLowerCase();
+const SPLIT_HINTS = {
+  equal:'', exact:'Type what each person owes. The amounts must add up to the total.', percent:'Type each person’s percentage. They must add up to 100.',
+  shares:'Type the parts each person takes: 2 pays double what 1 pays. Empty counts as 1.', fixed:'Type a fixed amount for whoever has one. Tick who shares what is left, in equal parts.'
+};
+function resetSplit() { state.split = { mode:'equal', values:{}, question:'' }; }
+resetSplit();
+const splitPeople = () => [{ key:'', name:'You' }, ...participantNames().map(name => ({ key:splitKey(name), name }))];
+function customSplitResult() {
+  const mode = state.split.mode, total = Number(document.getElementById('amount').value || 0);
+  const rows = splitPeople().map(person => {
+    const entry = state.split.values[person.key] || {};
+    const blank = entry.value === undefined || entry.value === '' || entry.value === null;
+    return { name:person.name, value:blank ? (mode === 'shares' ? 1 : null) : Number(entry.value), joins:Boolean(entry.joins) };
+  });
+  return BuddiSplit.compute({ mode, total, rows });
+}
+function renderSplitTable() {
+  const box = document.getElementById('split-table'), mode = state.split.mode, people = splitPeople(), currency = entryCurrency();
+  const signature = [mode, currency, ...people.map(person => person.key)].join('|');
+  if (box.dataset.signature === signature) return;
+  box.dataset.signature = signature;
+  const unit = mode === 'percent' ? '%' : mode === 'shares' ? 'parts' : currency;
+  box.innerHTML = people.map(person => {
+    const entry = state.split.values[person.key] || (state.split.values[person.key] = { value:'', joins:false });
+    return '<div class="split-row" data-split-key="' + esc(person.key) + '"><span class="split-name">' + esc(person.name) + '</span>'
+      + '<input type="number" inputmode="decimal" min="0" step="' + (mode === 'shares' ? '0.5' : '0.01') + '" data-split-value placeholder="' + (mode === 'shares' ? '1' : mode === 'fixed' ? 'none' : '0') + '" aria-label="' + esc(person.name) + ' · ' + esc(unit) + '" value="' + esc(entry.value) + '" />'
+      + '<output class="split-result"></output>'
+      + (mode === 'fixed' ? '<label class="split-join"><input type="checkbox" data-split-joins ' + (entry.joins ? 'checked' : '') + ' /> ' + esc(person.name) + (person.key ? ' shares' : ' share') + ' what is left</label>' : '') + '</div>';
+  }).join('');
+}
+function showCustomSplit() {
+  const mode = state.split.mode, money = amount => formatMoney(amount, entryCurrency());
+  document.querySelectorAll('[data-split-mode]').forEach(button => { const on = button.dataset.splitMode === mode; button.classList.toggle('active', on); button.setAttribute('aria-pressed', String(on)); });
+  const custom = mode !== 'equal';
+  const hint = document.getElementById('split-hint'); hint.textContent = SPLIT_HINTS[mode]; hint.classList.toggle('hidden', !custom);
+  for (const id of ['split-table', 'split-status']) document.getElementById(id).classList.toggle('hidden', !custom);
+  document.getElementById('my-share-field').classList.toggle('hidden', custom);
+  const question = document.getElementById('split-question'); question.textContent = custom ? state.split.question : ''; question.classList.toggle('hidden', !custom || !state.split.question);
+  if (!custom) return null;
+  renderSplitTable();
+  const result = customSplitResult(), status = document.getElementById('split-status');
+  const people = splitPeople();
+  document.querySelectorAll('#split-table .split-row').forEach((row, index) => { row.querySelector('.split-result').textContent = result.ok ? '= ' + money(result.amounts[index]) : (result.cents?.[index] ? '= ' + money(result.cents[index] / 100) : ''); });
+  status.classList.toggle('good', result.ok);
+  status.textContent = result.ok ? 'Adds up to ' + money(Number(document.getElementById('amount').value)) + '.' : result.error;
+  if (result.ok) document.getElementById('my-share').value = result.amounts[0].toFixed(2);
+  return { result, people, money };
+}
+// What each person gets, by lowercase name ('' is you), for the faces. Null while the total or the split is not complete.
+function shareAmountsByPerson() {
+  const total = Number(document.getElementById('amount').value || 0), people = splitPeople();
+  if (!(total > 0)) return null;
+  let amounts = null;
+  if (state.split.mode !== 'equal') { const result = customSplitResult(); amounts = result.ok ? result.amounts : null; }
+  else {
+    const names = participantNames(), mine = Number(document.getElementById('my-share').value || 0);
+    if (!names.length || !(mine > 0)) return null;
+    amounts = mine >= total - 0.005 ? [mine, ...names.map(() => 0)] : [mine, ...sharesOfOthers(total - mine, names, state.transactions.find(tx => tx.id === state.editingTransactionId))];
+  }
+  if (!amounts) return null;
+  return new Map(people.map((person, index) => [person.key, amounts[index]]));
+}
 function updateSplitPreview() {
   const currency = entryCurrency(), money = amount => formatMoney(amount, currency);
   const total = Number(document.getElementById('amount').value || 0);
+  const custom = showCustomSplit();
+  if (custom) {
+    const preview = document.getElementById('split-preview'), { result, people } = custom;
+    if (!result.ok) { preview.textContent = 'Nothing is saved until the parts add up to the total.'; return; }
+    const payer = document.getElementById('payer-name').value.trim(), other = sharedPaidByOther();
+    preview.textContent = other
+      ? 'Your expense: ' + money(result.amounts[0]) + (payer ? ' · paid by ' + payer + ' · you owe ' + money(result.amounts[0]) + ' to ' + payer : '') + '. Your personal account does not move.'
+      : 'Your expense: ' + money(result.amounts[0]) + ' · ' + money(total) + ' leaves your account · ' + people.slice(1).map((person, index) => person.name + ' owes ' + money(result.amounts[index + 1])).join(', ') + '.';
+    return;
+  }
   let names = participantNames();
   const mineField = document.getElementById('my-share');
   if (state.myShareAll && sharedPaidByOther()) { if (total > 0) mineField.value = total.toFixed(2); }
@@ -3377,18 +3459,21 @@ async function saveTransaction(event) {
   const shared = type === 'shared_expense';
   const transfer = type === 'transfer';
   const amount = Math.round(Number(document.getElementById('amount').value) * 100) / 100;
-  const mine = Math.round(Number(document.getElementById('my-share').value) * 100) / 100;
+  const custom = shared && state.split.mode !== 'equal';
+  const customResult = custom ? customSplitResult() : null;
+  const mine = custom && customResult.ok ? customResult.amounts[0] : Math.round(Number(document.getElementById('my-share').value) * 100) / 100;
   const title = document.getElementById('description').value.trim();
   const category = document.getElementById('category').value;
   const date = document.getElementById('date').value;
   const account = accountFor(document.getElementById('account').value);
   const sourceAccount = accountFor(document.getElementById('source-account').value);
   const destinationAccount = accountFor(document.getElementById('destination-account').value);
-  const names = withoutSolePayer(participantNames(), amount, mine);
+  const names = custom ? participantNames() : withoutSolePayer(participantNames(), amount, mine);
   const groupName = document.getElementById('group-name').value.trim();
   const paidByOther = document.getElementById('shared-payer').value === 'someone-else';
   const payerName = document.getElementById('payer-name').value.trim();
   if (!title || !amount || amount <= 0 || !date || (!shared && !transfer && !account) || (shared && !paidByOther && !account)) { errorBox.textContent = 'Enter the description, amount, date, and a valid account.'; errorBox.classList.remove('hidden'); return; }
+  if (custom && !customResult.ok) { errorBox.textContent = 'The split is not saved yet. ' + customResult.error; errorBox.classList.remove('hidden'); return; }
   if (transfer && (!sourceAccount || !destinationAccount || sourceAccount.id === destinationAccount.id)) { errorBox.textContent = 'Choose two different accounts.'; errorBox.classList.remove('hidden'); return; }
   const exchange = transfer && sourceAccount.currency !== destinationAccount.currency;
   const mark = exchange && document.getElementById('dollar-mark').checked ? DOLLAR_MARKS[sourceAccount.currency === 'PEN' ? 'buy' : 'sell'] : '';
@@ -3398,9 +3483,9 @@ async function saveTransaction(event) {
     ? { destination_amount:received, destination_currency:destinationAccount.currency, usd_amount_snapshot:sourceAccount.currency === 'USD' ? amount : received }
     : { destination_amount:amount, destination_currency:sourceAccount?.currency };
   // Someone else paid and nobody else shares it: the whole bill is the owner's expense, owed to the payer.
-  const allMine = shared && paidByOther && !names.length;
+  const allMine = shared && paidByOther && !names.length && !custom;
   if (shared && allMine && (!payerName || Math.abs(mine - amount) >= 0.005)) { errorBox.textContent = 'Add who paid. With nobody else in the split, your share must be the full amount.'; errorBox.classList.remove('hidden'); return; }
-  if (shared && !allMine && (!names.length || mine <= 0 || mine >= amount || amount - mine < names.length * 0.01 || (paidByOther && !payerName))) { errorBox.textContent = 'Add at least one other person, who paid, and a personal share that leaves at least one cent for each participant.'; errorBox.classList.remove('hidden'); return; }
+  if (shared && !allMine && (!names.length || (!custom && (mine <= 0 || mine >= amount || amount - mine < names.length * 0.01)) || (paidByOther && !payerName))) { errorBox.textContent = 'Add at least one other person, who paid, and a personal share that leaves at least one cent for each participant.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#expense-form button[type="submit"]');
   const submitLabel = state.editingTransactionId ? 'Save changes →' : 'Save transaction →';
   setBusy(button, true);
@@ -3417,7 +3502,7 @@ async function saveTransaction(event) {
       if (shared) {
         const group = await findOrCreateGroup(groupName, paidByOther ? names.concat([payerName]) : names), memberRows = [];
         for (const name of names) memberRows.push(await upsertMember(group.id, name));
-        const parts = splitCents(amount - mine, memberRows.length);
+        const parts = custom ? customResult.amounts.slice(1) : splitCents(amount - mine, memberRows.length);
         fields.group_id = group.id;
         fields.payer_member_id = paidByOther ? (await upsertMember(group.id, payerName)).id : null;
         splits = [{ group_id:group.id, is_owner:true, group_member_id:null, share_amount:mine }, ...memberRows.map((member, index) => ({ group_id:group.id, is_owner:false, group_member_id:member.id, share_amount:parts[index] }))];
@@ -3437,7 +3522,7 @@ async function saveTransaction(event) {
       const memberRows = [];
       for (const name of names) memberRows.push(await upsertMember(group.id, name));
       const payer = paidByOther ? await upsertMember(group.id, payerName) : null;
-      const otherShares = sharesOfOthers(amount - mine, names, editing);
+      const otherShares = custom ? customResult.amounts.slice(1) : sharesOfOthers(amount - mine, names, editing);
       const splits = memberRows.map((member, index) => ({ group_member_id:member.id, share_amount:otherShares[index] }));
       const updated = await db.rpc('update_shared_expense', {
         p_transaction_id:editing.id,
@@ -3509,7 +3594,7 @@ async function saveTransaction(event) {
       }).select().single();
       if (created.error) throw created.error;
       const transaction = created.data;
-      const otherShares = splitCents(amount - mine, memberRows.length);
+      const otherShares = custom ? customResult.amounts.slice(1) : splitCents(amount - mine, memberRows.length);
       const splitRows = [
         { transaction_id:transaction.id, group_id:group.id, is_owner:true, group_member_id:null, share_amount:mine },
         ...memberRows.map((member, index) => ({ transaction_id:transaction.id, group_id:group.id, is_owner:false, group_member_id:member.id, share_amount:otherShares[index] }))
@@ -3889,6 +3974,20 @@ for (const id of ['amount', 'received-amount']) document.getElementById(id).addE
 document.getElementById('amount').addEventListener('input', updateSplitPreview);
 document.getElementById('friends').addEventListener('input', updateSplitPreview);
 document.getElementById('my-share').addEventListener('input', () => { state.myShareEdited = true; state.myShareAll = false; updateSplitPreview(); });
+document.querySelectorAll('[data-split-mode]').forEach(button => button.addEventListener('click', () => {
+  state.split.mode = button.dataset.splitMode; state.split.question = '';
+  document.getElementById('split-table').dataset.signature = '';
+  updateSplitPreview();
+}));
+document.getElementById('split-table').addEventListener('input', event => {
+  const key = event.target.closest('.split-row')?.dataset.splitKey;
+  if (key === undefined) return;
+  const entry = state.split.values[key] || (state.split.values[key] = { value:'', joins:false });
+  if (event.target.matches('[data-split-value]')) entry.value = event.target.value;
+  if (event.target.matches('[data-split-joins]')) entry.joins = event.target.checked;
+  state.split.question = '';
+  updateSplitPreview();
+});
 document.getElementById('split-equally').addEventListener('click', () => { state.myShareEdited = false; state.myShareAll = false; updateSplitPreview(); });
 document.getElementById('shared-payer').addEventListener('change', () => { syncPayerFields(); updateSplitPreview(); });
 document.getElementById('payer-name').addEventListener('input', updateSplitPreview);
@@ -4394,13 +4493,36 @@ function applyAiDraft(draft) {
     } else if (draft.payer === 'you') fillByAi('shared-payer', 'you', filled);
     syncPayerFields();
     if (draft.payer === 'someone_else' && ['USD', 'PEN'].includes(draft.currency)) fillByAi('shared-currency', draft.currency, filled, 'currency');
-    if (Number(draft.ownerShare) > 0) {
+    const spoken = spokenSplit(draft);
+    if (spoken) {
+      state.split = spoken;
+      document.getElementById('split-table').dataset.signature = '';
+      filled.push('how to split');
+      state.myShareEdited = true;
+    } else if (Number(draft.ownerShare) > 0) {
+      resetSplit();
       fillByAi('my-share', draft.ownerShare, filled, 'your share');
       state.myShareEdited = true;
-    } else state.myShareEdited = false;
+    } else { resetSplit(); state.myShareEdited = false; }
     updateSplitPreview();
   }
   return filled;
+}
+
+// The spoken division becomes the same table that is filled in by hand. Whatever is unclear is asked, not guessed.
+function spokenSplit(draft) {
+  if (!BuddiSplit.MODES.includes(draft.splitMode) || draft.splitMode === 'equal' || !Array.isArray(draft.splitEntries) || draft.splitEntries.length < 2) return null;
+  const values = {};
+  for (const entry of draft.splitEntries) {
+    const key = entry.isYou ? '' : splitKey(entry.name || '');
+    if (key === undefined || (!entry.isYou && !key)) continue;
+    values[key] = { value:entry.value > 0 ? String(entry.value) : '', joins:Boolean(entry.joinsRest) };
+  }
+  const named = participantNames().map(splitKey);
+  const missing = Object.keys(values).filter(key => key && !named.includes(key));
+  let question = draft.splitQuestion || '';
+  if (missing.length) question = (question ? question + ' ' : '') + 'Add ' + missing.join(', ') + ' to the people sharing, so they appear in the table.';
+  return { mode:draft.splitMode, values, question };
 }
 
 async function requestAiDraft(payload) {

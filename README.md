@@ -85,7 +85,10 @@ Copy `importer.local.example.js` to `importer.local.js` and describe your own ru
 | `app.js`, `features.js`, `dashboard.js`, `bill.js`, `connections.js` | App logic by area |
 | `supabase/migrations` | PostgreSQL schema with Row Level Security |
 | `supabase/functions` | Edge functions for AI transaction and receipt parsing |
-| `website/` | Landing page and privacy page |
+| `index.html` | Public home page (animated demos), served at the site root |
+| `login/` | Sign-in page (Google), then it hands off to the app |
+| `app/` | The app itself (what used to be the root `index.html`) |
+| `website/` | Home page styles/scripts and the privacy policy |
 | `assets/` | App icons and README banner |
 
 ## Honest boundaries

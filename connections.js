@@ -217,7 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const googleNote = () => window.buddiIsLocal ? '' : ' Use the email of their Google account.';
   document.addEventListener('click', async event => {
     if (!event.target.closest('[data-copy-invite]')) return;
-    const link = window.location.origin + window.location.pathname;
+    const link = new URL('../', window.location.href).href;
     try { await navigator.clipboard.writeText(link); showToast('Link copied. Send it to them.'); } catch { showToast('Copy this link: ' + link); }
   });
 

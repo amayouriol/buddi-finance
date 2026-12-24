@@ -1,16 +1,16 @@
-const CACHE_NAME = 'buddi-shell-v123';
+const CACHE_NAME = 'buddi-shell-v125';
 const APP_SHELL = [
-  './',
-  './index.html',
-  './styles.css?v=20261223-palette',
-  './icons.js?v=20261223-palette',
-  './app.js?v=20261223-palette',
-  './google-login.js?v=20261223-palette',
-  './features.js?v=20261223-palette',
-  './connections.js?v=20261223-palette',
-  './bill.js?v=20261223-palette',
-  './dashboard.js?v=20261223-palette',
-  './supabase-client.js?v=20261223-palette',
+  './app/',
+  './app/index.html',
+  './styles.css?v=20261224-landing',
+  './icons.js?v=20261224-landing',
+  './app.js?v=20261224-landing',
+  './google-login.js?v=20261224-landing',
+  './features.js?v=20261224-landing',
+  './connections.js?v=20261224-landing',
+  './bill.js?v=20261224-landing',
+  './dashboard.js?v=20261224-landing',
+  './supabase-client.js?v=20261224-landing',
   './assets/vendor/supabase-2.121.0.js',
   './manifest.webmanifest',
   './assets/buddi-icon.svg',
@@ -37,15 +37,15 @@ self.addEventListener('fetch', event => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(response => {
-      // Only the app itself is the offline page, not website/ or an error page.
+      // Only the app itself is the offline page, not the home page, sign-in, website/ or an error page.
       const path = new URL(request.url).pathname;
-      const root = new URL('./', self.location.href).pathname;
-      if (response.ok && (path === root || path === root + 'index.html')) {
+      const appRoot = new URL('./app/', self.location.href).pathname;
+      if (response.ok && (path === appRoot || path === appRoot + 'index.html')) {
         const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
+        caches.open(CACHE_NAME).then(cache => cache.put('./app/index.html', copy));
       }
       return response;
-    }).catch(() => caches.match('./index.html')));
+    }).catch(() => caches.match('./app/index.html')));
     return;
   }
 

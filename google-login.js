@@ -29,7 +29,7 @@
     try {
       const result = await window.buddiSupabase.auth.signInWithOAuth({
         provider:'google',
-        options:{ redirectTo:window.location.origin + window.location.pathname, queryParams:{ prompt:'select_account' } }
+        options:{ redirectTo:new URL('../', window.location.href).href, queryParams:{ prompt:'select_account' } }
       });
       if (result.error) throw result.error;
     } catch (error) {

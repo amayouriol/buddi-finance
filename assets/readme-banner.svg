@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="t d">
+  <title id="t">Buddi: your budget, with a buddy</title>
+  <desc id="d">Buddi logo and tagline on a charcoal background with soft lime accents.</desc>
+  <rect width="1280" height="320" rx="28" fill="#121417"/>
+  <circle cx="1130" cy="40" r="170" fill="#D4F038" opacity=".10"/>
+  <circle cx="1230" cy="290" r="110" fill="#D4F038" opacity=".08"/>
+  <g transform="translate(96 84) scale(1.5)">
+    <rect width="100" height="100" rx="28" fill="#1d2126"/>
+    <g transform="translate(0 6)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M24 22 V54 a26 26 0 0 0 52 0 V22" stroke="#D4F038" stroke-width="13"/>
+      <path d="M34 48 Q41 40 48 48" stroke="#F8F9FA" stroke-width="5"/>
+      <circle cx="59" cy="46" r="6.5" fill="#F8F9FA" stroke="none"/>
+    </g>
+  </g>
+  <g font-family="'Plus Jakarta Sans','Segoe UI',Arial,sans-serif">
+    <text x="290" y="156" font-size="76" font-weight="800" letter-spacing="-3" fill="#F8F9FA">Buddi</text>
+    <text x="292" y="206" font-size="30" font-weight="600" fill="#D4F038">Your budget, with a buddy.</text>
+    <text x="292" y="248" font-size="20" fill="#9AA3AF">Personal money and shared expenses in one honest picture.</text>
+  </g>
+</svg>

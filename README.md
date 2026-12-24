@@ -1,61 +1,105 @@
+<div align="center">
+
+<img src="assets/readme-banner.svg" alt="Buddi: your budget, with a buddy" width="100%" />
+
 # Buddi
 
-**Your budget, with a buddy.**
+Know what is yours to spend, who owes whom, and where the month went.
 
-Buddi is an early-stage portfolio prototype exploring a single experience for everyday budgeting and friend-to-friend expense sharing. The goal is to make personal transactions, shared bills, and who-owes-whom balances feel like one coherent picture.
+[Website](https://amayouriol.github.io/buddi-finance/) · [Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Roadmap](FEATURE_ROADMAP.md)
 
-![Buddi product concept preview showing a personal money overview, shared expense split, and review-before-saving capture flow](assets/buddi-concept-preview.svg)
+![Status: prototype](https://img.shields.io/badge/status-prototype-b6e04a?style=flat-square&labelColor=1f2124)
+![Stack: vanilla JS + Supabase](https://img.shields.io/badge/stack-vanilla%20JS%20%2B%20Supabase-b6e04a?style=flat-square&labelColor=1f2124)
+![PWA](https://img.shields.io/badge/PWA-installable-b6e04a?style=flat-square&labelColor=1f2124)
 
-This repository contains a browser-based prototype connected to a local Supabase stack for single-owner sign-in, groups, and personal/shared expense records.
+</div>
 
-See [PRODUCT_CONTEXT.md](PRODUCT_CONTEXT.md) for the agreed first-release scope, accounting rules, and AI direction.
-The confirmed MVP flows and acceptance criteria are in [MVP_SPEC.md](MVP_SPEC.md).
-The proposed ledger entities and export mapping are in [DATA_MODEL.md](DATA_MODEL.md).
-The current delivery order and future commit checkpoints are in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+## Why Buddi
 
-## Prototype features
+Budgeting apps treat money as yours alone. Bill-splitting apps only know about the group. Real life mixes both: you pay for a dinner, a friend pays for the trip, and your monthly budget should still tell the truth.
 
-- Overview dashboard for balances, monthly spending, categories, and recent activity
-- Personal and shared expense entry
-- Create reusable groups and add people without requiring them to register
-- Shared account names with a default equal split and editable personal share
-- Payer tracking: expenses you pay create receivables; expenses paid by someone else create an amount you owe
-- Optional browser speech recognition to start filling an expense form
-- Split preview that separates your personal expense from personal-account movement and group balances
-- Friend balance list derived from recorded shared splits
-- Searchable transaction list and mobile layout
-- Installable PWA shell with a home-screen icon and cached app interface
-- Email one-time-code sign-in captured locally by Mailpit
-- Supabase Auth, PostgreSQL, and Row Level Security for local data persistence
-- Guided first-use setup for accounts, optional groups, and a first transaction
-- Personal account creation with currency and starting balance
-- Account editing for name and opening balance; currency locks once an account has transaction history
-- Personal income, same-currency transfers, and balance adjustments in the transaction ledger
-- Partial and full shared-balance repayments, recorded against a personal account without changing expense totals
-- Currency-aware balances and spending charts that keep USD and PEN separate without inventing exchange rates
-- Monthly budgets by spending category and income source in USD or PEN, with different amounts for specific months, a yearly view that adds up the months, one table to edit them all, and progress based on personal spending plus the owner's share of shared expenses
-- Transaction search and type/currency/date filters, with CSV export of the matching rows
-- Local Excel/CSV history preview with normalized expense/income/adjustment rows, paired-transfer checks, and account-mapping warnings; preview does not write to Supabase
-- Edit posted personal expenses, income, balance adjustments, transfers, shared expenses, and repayments. Shared-expense edits update the bill and split rows atomically; repayment edits keep the related balance and account movement in sync.
+Buddi keeps a **personal ledger** and a **shared-expense ledger** side by side. A shared purchase is saved once, your share shows up in your own spending, and the balances between friends are derived from the splits instead of typed in by hand.
 
-## Run it
+## What it does
 
-Start Docker Desktop and the local Supabase stack from this repository with `supabase start`, then apply pending migrations with `supabase migration up`. Serve this folder on loopback port 3000 with `python -m http.server 3000 --bind 127.0.0.1` and open [http://127.0.0.1:3000](http://127.0.0.1:3000). On a supported phone browser, use its Add to Home Screen or Install option. Enter an email, open [Mailpit](http://127.0.0.1:54324), and enter the one-time code shown in the message. The Supabase JavaScript client is bundled in `assets/vendor`; sign-in and data access need a reachable Supabase server. The service worker caches the app shell; it does not queue offline changes. The app and database remain local; this does not connect a hosted Supabase project.
+### Your money
+- **Dashboard** with balances, safe-to-spend today, cash flow, insights, scrolling charts and your own charts built with AI.
+- **Accounts organised in groups**, reorderable by drag and drop with mouse or touch.
+- **Transactions**: expenses, income, same-currency transfers, balance adjustments and refunds, all editable, with search, filters and CSV export.
+- **Budgets** by category and income source, monthly with a yearly view that adds up the months.
+- **Multi-currency**: USD and PEN stay separate. Buddi never invents an exchange rate.
 
-## Important prototype boundaries
+### Money with friends
+- **Groups and people** who do not need an account.
+- **Split a bill** equally or with custom shares, and record who paid.
+- **Connections** between Buddi users for shared balances.
+- **Repayments**, partial or full, tracked against a personal account without changing expense totals.
 
-- First-use setup creates a personal account with its currency and starting balance; if setup is skipped, Buddi creates a zero-balance `Cash` account in USD. No Excel rows are imported.
-- The history-file preview keeps source category labels and creates missing personal accounts by source name and currency. The explicit import action stores regular transactions, paired transfers, shared-balance receivables/repayments, and refunds using the shared/personal ledger rules. Owner-specific rules (which accounts hold shared balances, who paid, refund rules) go in a git-ignored `importer.local.js`; copy `importer.local.example.js` to start. Without them, rows on a shared-balance account stay in review; opening balances start at zero and need separate reconciliation.
-- Editing an opening balance changes the account's starting point without rewriting transactions. Budgets are monthly and category-based; cross-currency transfers remain unavailable until the exchange-rate rule is defined.
-- Voice recognition support depends on the browser and permission; all fields remain editable.
-- Phone OTP and hosted storage are not connected yet. Receipt images can be attached to a transaction and stored in the local private Supabase bucket. Reading a receipt sends an optimized copy to Gemini only after the user taps **Read receipt**; text and voice suggestions send the description only after the user taps **Suggest fields**. Both require a user-provided local Gemini key.
-- To enable local AI drafts, copy `supabase/functions/.env.example` to `supabase/functions/.env`, add your Gemini API key, and restart the local Supabase stack. Never put the key in browser code or commit the `.env` file. Use sample descriptions and receipts while evaluating: Google's Gemini API free tier may use submitted content to improve its products.
-- Settlement entries track repayments in Buddi; the app does not send messages or move money externally.
+### Less typing, fewer mistakes
+- **Capture with AI**: describe an expense by text or voice, or snap a receipt, and get an editable draft. Nothing is saved until you confirm it.
+- **Buddy Chat** to ask questions about your own numbers.
+- **Excel / CSV importer** with a review step, paired-transfer checks and duplicate detection so re-importing a sheet does not double count.
 
-## Product direction
+### Everywhere
+- Installable **PWA** with an offline-ready app shell.
+- Sign in with an email one-time code or Google.
 
-The intended product model keeps personal financial accounts and categories separate from the shared-expense ledger. A shared purchase is saved once, shows the owner's share in personal spending, and derives amounts owed from participant splits. If another person pays, the owner's share remains a personal expense while the amount owed to that payer is tracked separately. This local slice does not import the source workbook or connect to hosted services.
+## Accounting rules
 
-## Stack
+1. A shared expense is stored **once**; participant splits derive what each person owes.
+2. Your **share** counts as personal spending. Money you advance for others is a receivable, not spending.
+3. If someone else pays, your share is still your expense and the amount you owe them is tracked separately.
+4. Repayments move money between accounts and balances, never expense totals.
+5. Editing an opening balance changes the starting point without rewriting history.
 
-Vanilla HTML, CSS, and JavaScript, with a pinned copy of Supabase JS in `assets/vendor`.
+## Quick start
+
+Requirements: [Docker Desktop](https://www.docker.com/products/docker-desktop/), the [Supabase CLI](https://supabase.com/docs/guides/cli) and Python 3.
+
+```powershell
+supabase start
+supabase migration up
+python -m http.server 3000 --bind 127.0.0.1
+```
+
+Then open <http://127.0.0.1:3000>, enter an email and read the one-time code in [Mailpit](http://127.0.0.1:54324).
+
+On a phone browser, use **Add to Home Screen** to install it.
+
+### Optional: AI drafts
+
+1. Copy `supabase/functions/.env.example` to `supabase/functions/.env`.
+2. Add your own Gemini API key and restart the local Supabase stack.
+
+The key stays on the server side and `.env` is never committed. Use sample descriptions and receipts when trying it out: the Gemini free tier may use submitted content to improve Google products.
+
+### Optional: importing your history
+
+Copy `importer.local.example.js` to `importer.local.js` and describe your own rules (which accounts hold shared balances, who paid, refund handling). That file is git-ignored.
+
+## Project layout
+
+| Path | What lives there |
+|---|---|
+| `index.html`, `styles.css` | App shell and the Charcoal & Soft Lime design system |
+| `app.js`, `features.js`, `dashboard.js`, `bill.js`, `connections.js` | App logic by area |
+| `supabase/migrations` | PostgreSQL schema with Row Level Security |
+| `supabase/functions` | Edge functions for AI transaction and receipt parsing |
+| `website/` | Landing page and privacy page |
+| `assets/` | App icons and README banner |
+
+## Honest boundaries
+
+- Buddi is an early-stage portfolio prototype, not a financial product.
+- Settlements are **records**. Buddi does not send messages or move money.
+- The service worker caches the app shell but does not queue offline changes.
+- Cross-currency transfers wait until an exchange-rate rule is defined.
+- Voice recognition depends on your browser and permissions. Every field stays editable.
+
+## Built with
+
+Vanilla HTML, CSS and JavaScript, [Supabase](https://supabase.com) (Auth, PostgreSQL, Storage, Edge Functions) and a pinned copy of Supabase JS in `assets/vendor`.
+
+## Learn more
+
+[Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Feature roadmap](FEATURE_ROADMAP.md)

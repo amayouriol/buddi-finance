@@ -325,17 +325,32 @@ document.addEventListener('DOMContentLoaded', () => {
     const isPicked = name => picked.some(other => samePerson(other, name));
     const chosen = picked.map(name => known.find(person => samePerson(person.name, name)) || { name });
     const others = known.filter(person => !isPicked(person.name) && (!find || searchable(person.name).includes(find))).slice(0, find ? 12 : 8);
+    const amounts = shareAmountsByPerson(), payerName = byId('shared-payer').value === 'someone-else' ? byId('payer-name').value.trim() : '', currency = entryCurrency();
+    const youPaid = !payerName, paidBy = person => person === null ? youPaid : !youPaid && samePerson(payerName, person.name);
+    const pip = (person, label) => '<button type="button" class="payer-pip' + (paidBy(person) ? ' is-payer' : '') + '" data-payer="' + (person ? esc(person.name) : '') + '" aria-pressed="' + paidBy(person) + '" aria-label="' + esc(label) + ' paid"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6v6.8M9.9 6.3C9.5 5.6 8.9 5.4 8 5.4c-1 0-1.8.5-1.8 1.3 0 1.9 3.7.9 3.7 2.8 0 .8-.8 1.3-1.9 1.3-.9 0-1.6-.3-2-1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>';
+    const amountOf = key => amounts && amounts.get(key) > 0 ? '<em class="face-amount">' + esc(formatMoney(amounts.get(key), currency)) + '</em>' : '<em class="face-amount"></em>';
+    const youFace = '<div class="face-cell"><span class="group-face is-you"><span class="friend-avatar" aria-hidden="true">Y</span><small>You</small></span>' + amountOf('') + pip(null, 'You') + '</div>';
+    const cell = person => '<div class="face-cell">' + face(person, true) + amountOf(person.name.trim().toLowerCase()) + pip(person, person.name) + '</div>';
     const face = (person, on) => '<button type="button" class="group-face' + (on ? ' is-picked' : '') + '" aria-pressed="' + on + '" data-pick="' + esc(person.name) + '"><span class="friend-avatar" aria-hidden="true">' + esc(person.name.charAt(0).toUpperCase()) + (on ? '<i>✓</i>' : '') + '</span><small>' + esc(person.name) + '</small></button>';
     const isNew = text && !known.some(person => samePerson(person.name, text)) && !isPicked(text);
-    byId('people-faces').innerHTML = chosen.map(person => face(person, true)).join('') + others.map(person => face(person, false)).join('') + '<button type="button" class="group-face group-face-add" id="people-add" aria-label="' + (isNew ? 'Add ' + esc(text) : 'Add someone new') + '"><span class="friend-avatar" aria-hidden="true">+</span><small>' + (isNew ? 'Add “' + esc(text) + '”' : 'New') + '</small></button>';
+    byId('people-faces').innerHTML = (chosen.length ? youFace : '') + chosen.map(cell).join('') + others.map(person => face(person, false)).join('') + '<button type="button" class="group-face group-face-add" id="people-add" aria-label="' + (isNew ? 'Add ' + esc(text) : 'Add someone new') + '"><span class="friend-avatar" aria-hidden="true">+</span><small>' + (isNew ? 'Add “' + esc(text) + '”' : 'New') + '</small></button>';
+    byId('paid-line').textContent = chosen.length ? 'Paid by ' + (youPaid ? 'you' : payerName) + '. Tap the coin on another face to change who paid.' : '';
     byId('people-picker-title').textContent = state.shareMode === 'person' ? 'With whom?' : 'People sharing';
     byId('people-picker').classList.toggle('ai-filled', Boolean(pickerSource().closest('.ai-filled')));
     const waiting = shared.connections.filter(connection => connection.mine && connection.status === 'pending' && isPicked(connection.name)).map(connection => connection.name);
     byId('people-invited').innerHTML = waiting.length ? esc( (waiting.length > 1 ? waiting.slice(0, -1).join(', ') + ' and ' + waiting.at(-1) + ' are' : waiting[0] + ' is') + ' invited. Their part reaches them when they sign in to Buddi and accept.') + copyInvite() : '';
     byId('people-invited').classList.toggle('hidden', !waiting.length);
   }
+  // One row of faces shows who shares and who paid. The "Who paid?" fields stay as the form's own data, out of sight.
+  function setPayer(name) {
+    const choice = byId('shared-payer'), who = byId('payer-name');
+    who.value = name; choice.value = name ? 'someone-else' : 'you';
+    who.dispatchEvent(new Event('input', { bubbles:true })); choice.dispatchEvent(new Event('change', { bubbles:true }));
+  }
+  byId('shared-payer').closest('label').classList.add('payer-source'); byId('payer-name-field').classList.add('payer-source');
   function togglePerson(name) {
     const picked = pickedNames(), on = picked.some(other => samePerson(other, name));
+    if (on && byId('shared-payer').value === 'someone-else' && samePerson(byId('payer-name').value, name)) setPayer('');
     byId('people-find').value = '';
     setPicked(on ? picked.filter(other => !samePerson(other, name)) : picked.concat(name));
     [...document.querySelectorAll('[data-pick]')].find(button => button.dataset.pick === name)?.focus({ preventScroll:true });
@@ -385,6 +400,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   byId('people-faces').addEventListener('click', event => {
     if (event.target.closest('#people-add')) return openNew();
+    const coin = event.target.closest('[data-payer]');
+    if (coin) return setPayer(coin.dataset.payer);
     const face = event.target.closest('[data-pick]');
     if (face) togglePerson(face.dataset.pick);
   });

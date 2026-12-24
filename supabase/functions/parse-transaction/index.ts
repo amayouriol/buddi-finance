@@ -3,6 +3,7 @@ import { corsHeaders, isSignedIn } from '../_shared/access.ts';
 const transactionTypes = ['personal_expense', 'income', 'transfer', 'balance_adjustment', 'shared_expense', 'debt_payment', 'unknown'];
 const categories = ['Groceries', 'Eating Out', 'Transport', 'House', 'Fun', 'Life style', 'Utilities', 'Other expense', 'unknown'];
 const currencies = ['USD', 'PEN', 'unknown'];
+const splitModes = ['equal', 'exact', 'percent', 'shares', 'fixed', 'unknown'];
 
 const schema = {
   type: 'object',
@@ -18,6 +19,21 @@ const schema = {
     payer: { type: 'string', enum: ['you', 'someone_else', 'unknown'] },
     payer_name: { type: 'string' },
     owner_share: { type: 'number' },
+    split_mode: { type: 'string', enum: splitModes },
+    split_entries: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          is_you: { type: 'boolean' },
+          value: { type: 'number' },
+          joins_rest: { type: 'boolean' },
+        },
+        required: ['name', 'is_you', 'value', 'joins_rest'],
+      },
+    },
+    split_question: { type: 'string' },
     adjustment_direction: { type: 'string', enum: ['increase', 'decrease', 'unknown'] },
     counterparty: { type: 'string' },
     debt_direction: { type: 'string', enum: ['received', 'paid', 'unknown'] },
@@ -30,7 +46,7 @@ const schema = {
   },
   required: [
     'transaction_type', 'description', 'amount', 'currency', 'category', 'date', 'group_name',
-    'participants', 'payer', 'payer_name', 'owner_share', 'adjustment_direction',
+    'participants', 'payer', 'payer_name', 'owner_share', 'split_mode', 'split_entries', 'split_question', 'adjustment_direction',
     'counterparty', 'debt_direction', 'full_debt', 'source_account_hint', 'destination_account_hint', 'missing_fields', 'clarifying_question', 'transcript',
   ],
 };
@@ -320,6 +336,14 @@ If the amount is absent or ambiguous, return amount 0 and include "amount" in mi
 If currency is not explicit, return "unknown". A bare "$" is ambiguous between USD and PEN; return "unknown".
 If the transaction type is unclear, return "unknown" and ask one short clarifying_question.
 For shared expenses, identify group, participants, payer, and owner_share only if stated. If owner_share is not stated, return 0 so the app can propose an equal split for review. If the payer is unclear, return payer "unknown" and ask who paid.
+How a shared expense is divided (split_mode, split_entries, split_question). Leave split_entries empty and split_mode "unknown" unless the phrase says the division is not simply equal.
+- "equal": everyone pays the same. Leave split_entries empty.
+- "exact": each person has an amount ("Ana 30, Luis 20, me 50"). One entry per person, value = the amount.
+- "percent": each person has a percentage ("60% me, 40% Ana"). value = the percentage.
+- "shares": parts or ratios ("2 to 1", "double for me", "dos partes para mí y una para Ana"). value = the number of parts; someone without a stated number has 1 part.
+- "fixed": some people have a fixed amount and what is left is divided equally among some people ("I pay 40, María 10 and the rest is split between PP, María and me"). value = that person's fixed amount, or 0 if they have none; joins_rest = true for each person who shares what is left, including those who also have a fixed amount.
+Add one entry for every person who takes part in the division, you included: name is the person's name (use "You" for the speaker) and is_you is true only for the speaker. The people other than you must also be in participants. owner_share stays 0 when you use split_entries.
+If you cannot tell who takes part in a part of the division, for example who shares the rest, or whether a percentage is of the total, still fill what is clear, and write one short question in split_question, in the language of the phrase. Never guess the people or amounts. Never make the parts add up by inventing numbers.
 Use transaction_type "debt_payment" when a person pays back money they owed the user, or the user pays back money they owed a person: "Ana paid me what she owes me", "Ana me pagó lo que me debía", "le pagué a Ana lo que le debía". It is not income, an expense or a loan. Then put that person's name in counterparty, set debt_direction to "received" if the user got the money or "paid" if the user gave it, and set full_debt to true only if the phrase says it covers everything owed. When full_debt is true the app knows the amount, so return amount 0, leave "amount" out of missing_fields and do not ask for it. For every other type leave counterparty empty, debt_direction "unknown" and full_debt false.
 Include source_account_hint (the user's account the money leaves) and destination_account_hint (the user's account the money enters) only when the phrase names them, for any type, debt_payment included. Copy only the account's name as said, without the word account or the currency: "to my BCP account in pen" gives destination_account_hint "BCP". An account's currency also tells you the currency when no other is said. Do not infer an exchange rate.
 For balance adjustments, set adjustment_direction only when the phrase clearly says the balance increases or decreases.
@@ -357,6 +381,14 @@ ${text}
       payer: ['you', 'someone_else', 'unknown'].includes(parsed.payer) ? parsed.payer : 'unknown',
       payerName: cleanText(parsed.payer_name, 60),
       ownerShare: Number.isFinite(ownerShare) && ownerShare > 0 ? Math.round(ownerShare * 100) / 100 : 0,
+      splitMode: splitModes.includes(parsed.split_mode) ? parsed.split_mode : 'unknown',
+      splitEntries: Array.isArray(parsed.split_entries) ? parsed.split_entries.slice(0, 12).map((entry: any) => ({
+        name: cleanText(entry?.name, 60),
+        isYou: entry?.is_you === true,
+        value: Number.isFinite(Number(entry?.value)) && Number(entry.value) > 0 ? Math.round(Number(entry.value) * 100) / 100 : 0,
+        joinsRest: entry?.joins_rest === true,
+      })).filter((entry: any) => entry.isYou || entry.name) : [],
+      splitQuestion: cleanText(parsed.split_question, 220),
       adjustmentDirection: ['increase', 'decrease', 'unknown'].includes(parsed.adjustment_direction) ? parsed.adjustment_direction : 'unknown',
       counterparty: cleanText(parsed.counterparty, 60),
       debtDirection: ['received', 'paid', 'unknown'].includes(parsed.debt_direction) ? parsed.debt_direction : 'unknown',
@@ -367,6 +399,13 @@ ${text}
       clarifyingQuestion: cleanText(parsed.clarifying_question, 180),
       transcript: cleanText(parsed.transcript, 300),
     };
+
+    // Everyone named in the division takes part, even if the participants list left them out.
+    const known = new Set(draft.participants.map((name: string) => name.toLowerCase()));
+    for (const entry of draft.splitEntries) {
+      if (!entry.isYou && !known.has(entry.name.toLowerCase()) && draft.participants.length < 12) { draft.participants.push(entry.name); known.add(entry.name.toLowerCase()); }
+    }
+    if (['equal', 'unknown'].includes(draft.splitMode) || draft.splitEntries.length < 2) { draft.splitMode = draft.splitEntries.length < 2 ? 'unknown' : 'equal'; draft.splitEntries = []; }
 
     return jsonResponse({ draft }, 200, headers);
   } catch {

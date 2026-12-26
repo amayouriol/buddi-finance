@@ -405,6 +405,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const face = event.target.closest('[data-pick]');
     if (face) togglePerson(face.dataset.pick);
   });
+  // A name typed in the box counts when saving; no need to find and tap the small "+ Add" first.
+  byId('expense-form').addEventListener('submit', () => {
+    const text = byId('people-find').value.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!text || text.includes('@') || byId('shared-fields').classList.contains('hidden')) return;
+    const name = knownPeople().find(person => samePerson(person.name, text))?.name || text;
+    if (!pickedNames().some(other => samePerson(other, name))) setPicked(pickedNames().concat(name));
+    byId('people-find').value = ''; renderPicker();
+  }, true);
   byId('people-find').addEventListener('input', () => { closeNew(); renderPicker(); });
   byId('people-find').addEventListener('keydown', event => {
     if (event.key !== 'Enter') return;

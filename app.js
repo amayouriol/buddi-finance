@@ -9,6 +9,7 @@ const categories = [
   { name: 'Fun', color: '#3E4654' }, { name: 'Life style', color: '#D5DAE0' },
   { name: 'Utilities', color: '#8A94A3' }, { name: 'Electronics', color: '#B8C0CC' }, { name: 'Other expense', color: '#E6E9ED' }
 ];
+const BUILT_IN_EXPENSE = categories.map(item => ({ ...item }));
 let xlsxLoadPromise = null;
 let historyPreviewContext = null;
 let collapsedAccountGroups = new Set();
@@ -171,7 +172,8 @@ async function loadWorkspaceData() {
     selectAll(() => db.from('transaction_splits').select('*').order('id')),
     db.from('attachments').select('id, transaction_id, storage_path, mime_type'),
     db.from('budgets').select('*').order('category'),
-    loadTypeRules()
+    loadTypeRules(),
+    loadUserCategories()
   ]);
   for (const result of results) if (result.error) throw result.error;
   const [accounts, groups, members, savedTransactions, splits, attachments, budgets] = results.map(result => result.data);
@@ -207,6 +209,7 @@ async function loadWorkspaceData() {
     };
   });
   calculateFriendBalances();
+  await adoptUsedCategories();
 }
 
 const avatarColors = ['coral', 'lavender', 'yellow', 'blue', 'teal'];
@@ -2237,6 +2240,64 @@ const yearlyBudget = budget => roundCents(MONTH_NAMES.reduce((sum, name, index) 
 // A budget with no usual amount only covers specific payments, so it never counts as everyday money.
 const isEverydayBudget = budget => Number(budget.monthly_limit) > 0;
 const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Interest gain', 'Reimbursement', 'Other income'];
+const BUILT_IN_INCOME = [...INCOME_CATEGORIES];
+// The app falls back on these two when nothing else fits, so they stay.
+const PROTECTED_CATEGORIES = new Set(['Other expense', 'Other income']);
+
+// The category lists are the person's own. They start as the built-in ones and are saved in user_categories.
+// Both lists are changed in place because the rest of the app reads them directly.
+function applyUserCategories(rows) {
+  const of = kind => rows.filter(row => row.kind === kind).sort((a, b) => a.position - b.position || String(a.created_at).localeCompare(String(b.created_at)));
+  categories.splice(0, categories.length, ...of('expense').map(row => ({ name:row.name, color:row.color || BUILT_IN_EXPENSE.find(item => item.name === row.name)?.color })));
+  INCOME_CATEGORIES.splice(0, INCOME_CATEGORIES.length, ...of('income').map(row => row.name));
+  state.userCategories = rows;
+  refreshExpenseCategoryOptions();
+}
+
+function refreshExpenseCategoryOptions() {
+  const select = document.getElementById('category');
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = categories.map(item => '<option>' + esc(item.name) + '</option>').join('');
+  if (current && [...select.options].some(option => option.value === current)) select.value = current;
+}
+
+// Categories already used in records or budgets join the list, so everything can be renamed or removed from one place.
+async function adoptUsedCategories() {
+  if (!state.categoriesEditable) return;
+  const missing = [];
+  for (const kind of ['expense', 'income']) {
+    const have = new Set(state.userCategories.filter(row => row.kind === kind).map(row => row.name.trim().toLowerCase()));
+    const base = state.userCategories.filter(row => row.kind === kind).length;
+    for (const name of categoryNames(kind)) {
+      const key = name.trim().toLowerCase();
+      if (!key || have.has(key)) continue;
+      have.add(key);
+      missing.push({ kind, name:name.trim(), position:base + missing.filter(row => row.kind === kind).length });
+    }
+  }
+  if (!missing.length) return;
+  const saved = await db.from('user_categories').insert(missing).select();
+  if (saved.error) { console.warn('Buddi could not add your used categories to the list:', saved.error.message); return; }
+  applyUserCategories(state.userCategories.concat(saved.data));
+}
+
+async function loadUserCategories() {
+  const result = await db.from('user_categories').select('*').order('position').order('created_at');
+  if (result.error) { console.warn('Buddi categories are not editable yet:', result.error.message); state.categoriesEditable = false; return { data:[], error:null }; }
+  state.categoriesEditable = true;
+  let rows = result.data;
+  if (!rows.length) {
+    const seed = [...BUILT_IN_EXPENSE.map(item => ({ kind:'expense', name:item.name, color:item.color })), ...BUILT_IN_INCOME.map(name => ({ kind:'income', name, color:null }))].map((row, index) => ({ ...row, position:index }));
+    let saved = await db.from('user_categories').insert(seed).select();
+    // Another load may have saved them a moment ago; then just read what is there.
+    if (saved.error) saved = await db.from('user_categories').select('*').order('position').order('created_at');
+    if (saved.error || !saved.data.length) { console.warn('Buddi could not save the starting categories:', saved.error?.message); state.categoriesEditable = false; return { data:[], error:null }; }
+    rows = saved.data;
+  }
+  applyUserCategories(rows);
+  return result;
+}
 const budgetKind = budget => budget.kind === 'income' ? 'income' : 'expense';
 // A year uses its own budget, or the latest one made before it. Making the one for next year leaves this year as it is.
 const thisYear = () => new Date().getFullYear();

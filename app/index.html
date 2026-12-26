@@ -131,6 +131,9 @@
             </fieldset>
             <div class="settings-row" id="settings-rate-row"><label for="settings-rate"><b>Exchange rate</b><small>One rate for everything, from any year.</small><small id="settings-rate-help"></small></label><div class="settings-control"><span>1 USD =</span><input id="settings-rate" type="number" inputmode="decimal" min="0.01" max="99" step="0.001" /><span>PEN</span></div></div>
           </section>
+          <section class="panel settings-panel" id="settings-categories-panel" aria-labelledby="settings-categories-title"><div class="panel-heading"><div><h2 id="settings-categories-title">Categories</h2><p>Start from these, rename them or add your own. Changing a name updates every record that uses it.</p></div></div>
+            <div id="settings-categories"></div>
+          </section>
           <section class="panel settings-panel" aria-labelledby="settings-data-title"><div class="panel-heading"><div><h2 id="settings-data-title">Your data</h2><p id="settings-data-count"></p></div></div>
             <div class="settings-row"><div><b>Export everything</b><small>All your transactions in one CSV file for Excel or Google Sheets.</small></div><button type="button" class="secondary-button" id="settings-export">↓ Export CSV</button></div>
             <div class="settings-row"><div><b>Receipt photos</b><small id="settings-receipts-note"></small></div><button type="button" class="secondary-button settings-danger" id="settings-delete-receipts">Delete photos</button></div>

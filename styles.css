@@ -1020,3 +1020,14 @@ button.dash-bar:hover{background:#F1F3F5}.dash-bar.is-on{background:#F4FBD0}.das
 .group-face.is-you .friend-avatar{background:#121417;color:#D4F038}
 .paid-line{margin:6px 0 0;font-size:12px;color:#64748B}.paid-line:empty{display:none}
 .split-row .split-result{display:none}.split-row{grid-template-columns:minmax(70px,1fr) minmax(90px,120px)}
+
+.category-settings h3{margin:16px 0 6px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#64748B}
+.category-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #EDEFF2;flex-wrap:wrap}
+.category-row input{flex:1 1 160px;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}
+.category-row small{flex:1 1 100%;color:#64748B;font-size:11px}
+.category-row select{height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 8px;font-size:13px}
+.category-add{display:flex;gap:8px;padding-top:10px;border-top:1px solid #EDEFF2}
+.category-add input{flex:1;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}
+.category-new-link{margin-top:6px;font-size:12px}
+.category-new{display:flex;gap:8px;margin-top:6px}
+.category-new input{flex:1;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}

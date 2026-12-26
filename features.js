@@ -1981,8 +1981,114 @@
     const photos = state.attachments.length;
     byId('settings-receipts-note').textContent = photos ? photos.toLocaleString('en-US') + (photos === 1 ? ' photo' : ' photos') + ' saved. Deleting them frees space and keeps all your records.' : 'No photos saved.';
     byId('settings-delete-receipts').disabled = !photos;
+    renderCategorySettings();
     byId('settings-data-count').textContent = state.transactions.length.toLocaleString('en-US') + ' transactions, ' + (state.accounts.length + state.archivedAccounts.length) + ' accounts, ' + state.groups.length + ' groups.';
   }
+  /* ---------- Categories: the person's own list for spending and for income ---------- */
+  const categoryUse = (kind, name) => state.transactions.filter(tx => tx.category === name && (kind === 'income' ? tx.kind === 'income' : tx.kind !== 'income')).length + state.budgets.filter(budget => budgetKind(budget) === kind && budget.category === name).length;
+  let removingCategory = null;
+  function renderCategorySettings() {
+    const panel = document.getElementById('settings-categories-panel'), box = document.getElementById('settings-categories');
+    newCategoryLinks.forEach(update => update());
+    panel.classList.toggle('hidden', !state.categoriesEditable);
+    if (!state.categoriesEditable || box.contains(document.activeElement)) return;
+    const section = (kind, title) => {
+      const names = (kind === 'income' ? INCOME_CATEGORIES : categories.map(item => item.name));
+      const rows = names.map(name => {
+        const fixed = PROTECTED_CATEGORIES.has(name), uses = categoryUse(kind, name);
+        const removing = removingCategory && removingCategory.kind === kind && removingCategory.name === name;
+        const others = names.filter(other => other !== name);
+        return '<div class="category-row"><input type="text" maxlength="60" value="' + esc(name) + '" data-category-rename="' + esc(name) + '" data-kind="' + kind + '" aria-label="Rename ' + esc(name) + '"' + (fixed ? ' disabled' : '') + ' />' +
+          (fixed ? '<small>The app uses this one when nothing else fits, so it stays.</small>' : removing
+            ? '<select data-category-move aria-label="Move its records to">' + others.map(other => '<option>' + esc(other) + '</option>').join('') + '</select><button class="secondary-button" type="button" data-category-confirm="' + esc(name) + '" data-kind="' + kind + '">Move and remove</button><button class="secondary-button" type="button" data-category-cancel>Cancel</button><small>' + uses + (uses === 1 ? ' record uses' : ' records use') + ' it. They move to the one you choose.</small>'
+            : '<button class="secondary-button" type="button" data-category-remove="' + esc(name) + '" data-kind="' + kind + '">Remove</button>' + (uses ? '<small>' + uses + (uses === 1 ? ' record' : ' records') + '</small>' : '')) + '</div>';
+      }).join('');
+      return '<h3>' + title + '</h3>' + rows + '<form class="category-add" data-category-add="' + kind + '"><input type="text" maxlength="60" placeholder="New ' + (kind === 'income' ? 'income source' : 'spending category') + '" aria-label="New category name" /><button class="secondary-button" type="submit">Add</button></form>';
+    };
+    box.innerHTML = '<div class="category-settings">' + section('expense', 'Spending') + section('income', 'Income') + '</div>';
+  }
+  async function afterCategoryChange(message) {
+    await loadWorkspaceData();
+    renderAll();
+    showToast(message);
+  }
+  document.getElementById('settings-categories').addEventListener('change', async event => {
+    const input = event.target.closest('[data-category-rename]');
+    if (!input) return;
+    const old = input.dataset.categoryRename, name = input.value.trim(), kind = input.dataset.kind;
+    if (!name || name === old) { input.value = old; return; }
+    const result = await db.rpc('rename_category', { p_kind:kind, p_old:old, p_new:name });
+    if (result.error) { input.value = old; showToast('Could not rename: ' + result.error.message); return; }
+    await afterCategoryChange('Renamed to ' + name + '.');
+  });
+  document.getElementById('settings-categories').addEventListener('submit', async event => {
+    const form = event.target.closest('[data-category-add]');
+    if (!form) return;
+    event.preventDefault();
+    const kind = form.dataset.categoryAdd, input = form.querySelector('input'), name = input.value.trim();
+    if (!name) return;
+    if (categoryNames(kind).some(known => known.toLowerCase() === name.toLowerCase())) { showToast('You already have ' + name + '.'); return; }
+    const position = state.userCategories.filter(row => row.kind === kind).length;
+    const result = await db.from('user_categories').insert({ kind, name, position }).select().single();
+    if (result.error) { showToast('Could not add it: ' + result.error.message); return; }
+    applyUserCategories(state.userCategories.concat(result.data));
+    renderAll();
+    showToast(name + ' added.');
+  });
+  document.getElementById('settings-categories').addEventListener('click', async event => {
+    const remove = event.target.closest('[data-category-remove]'), confirm = event.target.closest('[data-category-confirm]');
+    if (event.target.closest('[data-category-cancel]')) { removingCategory = null; renderCategorySettings(); return; }
+    if (remove) {
+      const kind = remove.dataset.kind, name = remove.dataset.categoryRemove;
+      if (!categoryUse(kind, name)) {
+        const result = await db.rpc('delete_category', { p_kind:kind, p_name:name, p_move_to:null });
+        if (!result.error) { await afterCategoryChange(name + ' removed.'); return; }
+        // A saved rule can still point at it; then it needs somewhere to move to, like the others.
+        if (!/Choose another/.test(result.error.message)) { showToast('Could not remove it: ' + result.error.message); return; }
+      }
+      removingCategory = { kind, name }; renderCategorySettings();
+      return;
+    }
+    if (confirm) {
+      const kind = confirm.dataset.kind, name = confirm.dataset.categoryConfirm, target = confirm.parentElement.querySelector('[data-category-move]').value;
+      const result = await db.rpc('delete_category', { p_kind:kind, p_name:name, p_move_to:target });
+      if (result.error) { showToast('Could not remove it: ' + result.error.message); return; }
+      removingCategory = null;
+      await afterCategoryChange(name + ' removed. Its records are now in ' + target + '.');
+    }
+  });
+  /* ---------- A new category from the form where it is chosen ---------- */
+  const newCategoryLinks = [];
+  function attachNewCategory(selectId, kindOf, choose) {
+    const select = document.getElementById(selectId), label = select.closest('label');
+    const link = document.createElement('button'), row = document.createElement('div');
+    link.type = 'button'; link.className = 'text-link category-new-link'; link.textContent = '+ New category';
+    row.className = 'category-new hidden';
+    row.innerHTML = '<input type="text" maxlength="60" placeholder="Name of the new category" aria-label="New category name" autocomplete="off" /><button class="secondary-button" type="button">Add</button>';
+    label.append(link, row);
+    const input = row.querySelector('input'), add = row.querySelector('button');
+    link.addEventListener('click', () => { row.classList.toggle('hidden'); if (!row.classList.contains('hidden')) input.focus(); });
+    const save = async () => {
+      const name = input.value.trim(), kind = kindOf();
+      if (!name) return;
+      let chosen = categoryNames(kind).find(known => known.toLowerCase() === name.toLowerCase());
+      if (!chosen) {
+        const result = await db.from('user_categories').insert({ kind, name, position:state.userCategories.filter(item => item.kind === kind).length }).select().single();
+        if (result.error) { showToast('Could not add it: ' + result.error.message); return; }
+        applyUserCategories(state.userCategories.concat(result.data));
+        chosen = name;
+        renderSettings();
+      }
+      input.value = ''; row.classList.add('hidden');
+      choose(chosen);
+    };
+    add.addEventListener('click', save);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
+    newCategoryLinks.push(() => { link.classList.toggle('hidden', !state.categoriesEditable); if (!state.categoriesEditable) row.classList.add('hidden'); });
+  }
+  attachNewCategory('category', () => 'expense', name => { syncCategoryOptions(); document.getElementById('category').value = name; });
+  attachNewCategory('income-category', () => 'income', name => refreshIncomeCategoryOptions(name));
+  attachNewCategory('budget-category', () => document.getElementById('budget-kind').value, name => { refreshBudgetCategoryOptions(name); syncBudgetForm(); });
   document.getElementById('settings-name-form').addEventListener('submit', async event => {
     event.preventDefault();
     const name = document.getElementById('settings-name').value.trim();

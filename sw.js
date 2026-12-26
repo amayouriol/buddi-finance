@@ -1,4 +1,4 @@
-const CACHE_NAME = 'buddi-shell-v126';
+const CACHE_NAME = 'buddi-shell-v141';
 const APP_SHELL = [
   './app/',
   './app/index.html',
@@ -11,6 +11,8 @@ const APP_SHELL = [
   './connections.js?v=20261224-landing',
   './bill.js?v=20261224-landing',
   './dashboard.js?v=20261224-landing',
+  './trips.js?v=20261224-landing',
+  './entry-ui.js?v=20261224-landing',
   './supabase-client.js?v=20261224-landing',
   './assets/vendor/supabase-2.121.0.js',
   './manifest.webmanifest',

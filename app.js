@@ -49,6 +49,7 @@ function setAuthStep(step) {
   document.getElementById('mailpit-link').classList.toggle('hidden', !codeStep || !window.buddiIsLocal);
   document.getElementById('auth-submit').innerHTML = codeStep ? 'Verify code <span>→</span>' : 'Send sign-in code <span>→</span>';
   document.getElementById('auth-error').classList.add('hidden');
+  document.getElementById('auth-links')?.classList.toggle('hidden', !codeStep);
 }
 
 async function beginAuthentication(event) {
@@ -69,7 +70,7 @@ async function beginAuthentication(event) {
       if (!result.data.session) throw new Error('No session was returned. Check the code and try again.');
       await openWorkspace(result.data.session);
     }
-  } catch (error) { showAuthError(/signups? not allowed/i.test(error.message || '') ? 'This email does not have access to Buddi yet.' : error.message || 'Could not sign in. Try again.'); }
+  } catch (error) { showAuthError(/signups? not allowed/i.test(error.message || '') ? 'This email does not have access to Buddi yet.' : /expired|invalid/i.test(error.message || '') ? 'That code did not work. Check the digits, or send a new code.' : error.message || 'Could not sign in. Try again.'); }
   finally { setBusy(button, false, original); }
 }
 
@@ -285,6 +286,8 @@ function accountBalance(account, until = '') {
   return balance;
 }
 
+// Any three-letter capital code is a currency (EUR, MXN, JPY…); the voice and receipt readers return one, or 'unknown'.
+const isCurrencyCode = code => /^[A-Z]{3}$/.test(String(code || ''));
 const accountCurrencyOrder = currency => currency === 'PEN' ? 0 : currency === 'USD' ? 1 : 2;
 function accountClusterKey(account) { return String(account.name || '').trim().toLowerCase(); }
 // Accounts that share a name inside one group are one real account held in several currencies (for example a dual-currency card).
@@ -963,7 +966,7 @@ async function readReceiptWithAi() {
     if (Number(draft.amount) > 0) document.getElementById('amount').value = draft.amount;
     if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) document.getElementById('date').value = draft.date;
     if ([...document.getElementById('category').options].some(option => option.value === draft.category || option.text === draft.category)) document.getElementById('category').value = draft.category;
-    if (draft.currency === 'USD' || draft.currency === 'PEN') {
+    if (isCurrencyCode(draft.currency)) {
       const matchingAccount = state.accounts.find(account => account.currency === draft.currency);
       if (matchingAccount) document.getElementById('account').value = matchingAccount.id;
     }
@@ -2897,7 +2900,7 @@ async function skipSetup() {
       renderAll();
     }
     await completeOnboarding();
-    showToast('Setup skipped. Reopen it from your profile menu, under Setup guide.');
+    showToast(state.accounts.length ? 'Setup skipped. Reopen it from your profile menu, under Setup guide.' : 'Setup skipped. We added an empty Cash account in dollars so you can start; rename it or add yours in Accounts.');
   } catch (error) { setupError(error.message || 'Could not skip setup.'); }
 }
 function renderSetupStep() {
@@ -3107,7 +3110,7 @@ function showTypeChange() {
   const tx = state.transactions.find(item => item.id === state.editingTransactionId), note = document.getElementById('type-change-note');
   if (!tx) return;
   const from = typeOf(tx), to = state.entryKind, group = document.getElementById('group-name'), account = document.getElementById('account');
-  document.getElementById('modal-title').textContent = to === 'shared_expense' ? 'Edit shared expense' : 'Edit transaction';
+  document.getElementById('modal-title').textContent = 'Edit transaction';
   group.readOnly = from === 'shared_expense' && to === from;
   const unset = account.querySelector('option[value=""]');
   if (from === 'shared_expense' && to !== from && !tx.accountId && !unset) { account.insertAdjacentHTML('afterbegin', '<option value="">Choose the account</option>'); account.value = ''; }
@@ -3149,7 +3152,7 @@ function openTransactionEdit(transactionId) {
   state.editingTransactionId = tx.id;
   openModal(tx.kind === 'shared' ? 'shared' : tx.kind);
   limitTypeChoices(tx);
-  document.getElementById('modal-title').textContent = tx.kind === 'shared' ? 'Edit shared expense' : 'Edit transaction';
+  document.getElementById('modal-title').textContent = 'Edit transaction';
   document.getElementById('description').value = tx.title;
   document.getElementById('amount').value = Number(tx.amount).toFixed(2);
   document.getElementById('date').value = tx.date;
@@ -3206,6 +3209,7 @@ function openTransactionEdit(transactionId) {
       syncLoanFields();
     }
   }
+  if (typeof tripEditFill === 'function') tripEditFill(tx);
 }
 
 function closeModal() {
@@ -3250,14 +3254,15 @@ function setKind(kind) {
   document.getElementById('adjustment-fields').classList.toggle('hidden', !adjustment);
   document.querySelector('.voice-entry').classList.remove('hidden');
   document.querySelector('.ai-privacy-note').classList.remove('hidden');
-  const titles = { personal_expense:'Add an expense', income:'Record income', expense_refund:'Record a purchase refund', transfer:'Transfer between accounts', balance_adjustment:'Adjust an account balance', shared_expense:'Split an expense' };
-  document.getElementById('modal-title').textContent = titles[kind] || 'Add a transaction';
+  const titles = { personal_expense:'Add transaction', income:'Add transaction', expense_refund:'Add transaction', transfer:'Add transaction', balance_adjustment:'Add transaction', shared_expense:'Add transaction' };
+  document.getElementById('modal-title').textContent = titles[kind] || 'Add transaction';
   document.getElementById('category').required = expense || shared;
   document.getElementById('source-account').required = transfer;
   document.getElementById('destination-account').required = transfer;
   syncReceivedAmount();
   syncPayerFields();
   if (shared) updateSplitPreview();
+  if (typeof syncTripFields === 'function') syncTripFields();
 }
 // A loan must say which account the money reached, so no account is assumed for a new one.
 function syncLoanFields() {
@@ -3553,7 +3558,7 @@ async function saveTransaction(event) {
   // Someone else paid and nobody else shares it: the whole bill is the owner's expense, owed to the payer.
   const allMine = shared && paidByOther && !names.length && !custom;
   if (shared && allMine && (!payerName || Math.abs(mine - amount) >= 0.005)) { errorBox.textContent = 'Add who paid. With nobody else in the split, your share must be the full amount.'; errorBox.classList.remove('hidden'); return; }
-  if (shared && !allMine && (!names.length || (!custom && (mine <= 0 || mine >= amount || amount - mine < names.length * 0.01)) || (paidByOther && !payerName))) { errorBox.textContent = 'Add at least one other person, who paid, and a personal share that leaves at least one cent for each participant.'; errorBox.classList.remove('hidden'); return; }
+  if (shared && !allMine && (!names.length || (!custom && (mine <= 0 || mine >= amount || amount - mine < names.length * 0.01)) || (paidByOther && !payerName))) { errorBox.textContent = !names.length ? 'Choose who you are splitting with: tap a face, or type a name and add it.' : (paidByOther && !payerName) ? 'Tap the coin on the face of the person who paid.' : 'Your share must be more than zero and less than the total.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#expense-form button[type="submit"]');
   const submitLabel = state.editingTransactionId ? 'Save changes →' : 'Save transaction →';
   setBusy(button, true);
@@ -3577,6 +3582,7 @@ async function saveTransaction(event) {
       }
       const same = typeOf(editing) === type;
       await changeEntryType(editing.id, fields, splits);
+      await applyTripFields(editing.id);
       await loadWorkspaceData();
       renderAll();
       closeModal();
@@ -3604,6 +3610,7 @@ async function saveTransaction(event) {
         p_participant_splits:splits
       });
       if (updated.error) throw updated.error;
+      await applyTripFields(editing.id);
       const usdValue = usdValueAfterEdit(editing, amount, editing.currency);
       if ('usd_amount_snapshot' in usdValue) {
         const snapshot = await db.from('transactions').update(usdValue).eq('id', editing.id);
@@ -3627,6 +3634,7 @@ async function saveTransaction(event) {
         updates = { description:title, occurred_at:date + 'T12:00:00', amount, currency:account.currency, account_id:account.id, ...usdValueAfterEdit(editing, amount, account.currency), confirmed_at:new Date().toISOString() };
         if (type === 'personal_expense') updates.category = category;
         if (type === 'expense_refund') updates.category = category || 'Purchase refund';
+        if (type === 'personal_expense' || type === 'expense_refund') Object.assign(updates, tripFields());
         if (type === 'income') updates.category = document.getElementById('income-category').value || editing.category || null;
         if (type === 'balance_adjustment') {
           updates.category = document.getElementById('adjustment-category').value;
@@ -3658,7 +3666,7 @@ async function saveTransaction(event) {
       const created = await db.from('transactions').insert({
         type:'shared_expense', status:'draft', description:title, occurred_at:date + 'T12:00:00', amount,
         currency:entryCurrency(), category, account_id:paidByOther ? null : account.id,
-        group_id:group.id, payer_member_id:payer?.id || null, capture_source:state.pendingReceipt ? 'receipt' : 'manual'
+        group_id:group.id, payer_member_id:payer?.id || null, capture_source:state.pendingReceipt ? 'receipt' : 'manual', ...tripFields()
       }).select().single();
       if (created.error) throw created.error;
       const transaction = created.data;
@@ -3681,6 +3689,7 @@ async function saveTransaction(event) {
       };
       if (type === 'personal_expense') row.category = category;
       if (type === 'expense_refund') row.category = category || 'Purchase refund';
+      if (type === 'personal_expense' || type === 'expense_refund') Object.assign(row, tripFields());
       if (type === 'income') row.category = document.getElementById('income-category').value || 'Other income';
       if (type === 'balance_adjustment') {
         row.category = document.getElementById('adjustment-category').value;
@@ -4192,7 +4201,7 @@ const localToday = () => { const now = new Date(); return new Date(now.getTime()
 function setEntryMode(mode) { document.getElementById('transaction-modal').dataset.entry = mode; }
 
 function setAiState(stateName, message) {
-  const titles = { idle:'Tell me the expense', waiting:'One moment', listening:'Listening…', analyzing:'Transcribing…', done:'You said', error:'That did not work', ask:'One question' };
+  const titles = { idle:'Tell me the transaction', waiting:'One moment', listening:'Listening…', analyzing:'Transcribing…', done:'You said', error:'That did not work', ask:'One question' };
   document.getElementById('voice-title').textContent = titles[stateName] || titles.idle;
   if (stateName !== 'done' && stateName !== 'ask') document.getElementById('voice-transcript').classList.add('hidden');
   if (stateName !== 'ask') document.getElementById('voice-choices').classList.add('hidden');
@@ -4299,7 +4308,17 @@ function soundsLike(heard, people) {
   return people.filter(rank).sort((a, b) => rank(b) - rank(a));
 }
 // "Jon" was John: the correction is kept, so it is asked once.
-const nameAlias = heard => (state.prefs.nameAliases || {})[spokenWords(heard)] || '';
+// A name heard, or typed, that is a saved correction, a nickname you gave someone (state.prefs.aliases, keyed by their name), or the start of exactly one person's name ("Jon" for Jonathan).
+const nameAlias = heard => {
+  const key = spokenWords(heard), saved = (state.prefs.nameAliases || {})[key];
+  if (saved) return saved;
+  if (!key) return '';
+  const members = state.members.concat(state.directGroup?.members || []).filter(member => member.display_name && !member.is_owner);
+  const nick = [...new Set(members.map(member => member.display_name).filter(name => ((state.prefs.aliases || {})[spokenWords(name)] || []).some(alias => spokenWords(alias) === key)))];
+  if (nick.length === 1) return nick[0];
+  if (key.length >= 3 && !key.includes(' ')) { const starts = [...new Set(members.map(member => member.display_name).filter(name => spokenWords(name).split(' ').some(part => part.length > key.length && part.startsWith(key))))]; if (starts.length === 1) return starts[0]; }
+  return '';
+};
 function rememberAlias(heard, name) {
   const key = spokenWords(heard);
   if (key && key !== spokenWords(name)) savePreferences({ nameAliases:{ ...state.prefs.nameAliases, [key]:name } });
@@ -4367,7 +4386,7 @@ function handleSpokenDebt(draft) {
   const found = debtPaymentIn(draft);
   if (!found) return false;
   let choices = found.debts;
-  if (['USD', 'PEN'].includes(draft.currency) && choices.some(friend => friend.currency === draft.currency)) choices = choices.filter(friend => friend.currency === draft.currency);
+  if (isCurrencyCode(draft.currency) && choices.some(friend => friend.currency === draft.currency)) choices = choices.filter(friend => friend.currency === draft.currency);
   if (choices.length === 1) { openSpokenPayment(choices[0], draft, found.full); return true; }
   const box = document.getElementById('voice-choices'), transcript = document.getElementById('voice-transcript');
   let question;
@@ -4525,7 +4544,7 @@ function applyAiDraft(draft) {
   if (category) fillByAi('category', category.value, filled, 'category');
 
   if (draft.transactionType !== 'transfer') {
-    const known = draft.currency === 'USD' || draft.currency === 'PEN';
+    const known = isCurrencyCode(draft.currency);
     const options = [...document.getElementById('account').options].map(option => accountFor(option.value)).filter(account => account && (!known || account.currency === draft.currency));
     const named = namedAccount(draft, options);
     const current = accountFor(document.getElementById('account').value);
@@ -4535,7 +4554,7 @@ function applyAiDraft(draft) {
     from = named;
   }
   if (draft.transactionType === 'transfer') {
-    const only = (hint, accounts) => hint ? namedAccount({ sourceAccountHint:hint, transcript:draft.transcript }, accounts) : null, spoken = ['USD', 'PEN'].includes(draft.currency) ? state.accounts.filter(account => account.currency === draft.currency) : state.accounts;
+    const only = (hint, accounts) => hint ? namedAccount({ sourceAccountHint:hint, transcript:draft.transcript }, accounts) : null, spoken = isCurrencyCode(draft.currency) ? state.accounts.filter(account => account.currency === draft.currency) : state.accounts;
     const source = only(draft.sourceAccountHint, spoken) || only(draft.sourceAccountHint, state.accounts);
     if (source) fillByAi('source-account', source.id, filled, 'from account');
     from = source;
@@ -4560,7 +4579,7 @@ function applyAiDraft(draft) {
       if (draft.payerName) fillByAi('payer-name', draft.payerName, filled, 'who paid');
     } else if (draft.payer === 'you') fillByAi('shared-payer', 'you', filled);
     syncPayerFields();
-    if (draft.payer === 'someone_else' && ['USD', 'PEN'].includes(draft.currency)) fillByAi('shared-currency', draft.currency, filled, 'currency');
+    if (draft.payer === 'someone_else' && isCurrencyCode(draft.currency) && [...document.getElementById('shared-currency').options].some(option => option.value === draft.currency)) fillByAi('shared-currency', draft.currency, filled, 'currency');
     const spoken = spokenSplit(draft);
     if (spoken) {
       state.split = spoken;

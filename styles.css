@@ -1031,3 +1031,296 @@ button.dash-bar:hover{background:#F1F3F5}.dash-bar.is-on{background:#F4FBD0}.das
 .category-new-link{margin-top:6px;font-size:12px}
 .category-new{display:flex;gap:8px;margin-top:6px}
 .category-new input{flex:1;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}
+/* ---------- Trips ---------- */
+.trip-home{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px;padding:18px 22px;border-radius:20px;background:linear-gradient(135deg,#2E3A63,#5163A8);color:#fff}
+.trip-home>div:first-child{display:grid;gap:5px;min-width:0}
+.trip-home-label{font-size:11px;font-weight:600;opacity:.8}
+.trip-home strong{font:700 clamp(18px,2.4vw,26px) var(--display);letter-spacing:-.6px}
+.trip-home small{font-size:12px;opacity:.85}
+.trip-home-actions{display:flex;align-items:center;gap:14px}
+.trip-home .trip-home-register{background:#D4F038;color:#121417}
+.trip-home-link{border:0;background:none;color:#fff;font-size:12px;font-weight:700;padding:4px;opacity:.9}
+.trips-note{margin:-10px 0 12px;font-size:12px;color:#64748B}.trips-note:empty{display:none}
+.trips-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px;margin-bottom:14px;align-items:start}
+.trips-empty{display:grid;gap:10px;justify-items:start;padding:28px;background:#fff;border:1px solid #DDE1E6;border-radius:20px;margin-bottom:14px}
+.trips-empty span{color:#64748B;font-size:13px}.trips-empty code{background:#EDEFF2;border-radius:4px;padding:1px 5px}
+.trip-bars{display:grid;gap:10px}
+.trip-bar-row{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr) auto;align-items:center;gap:12px;border:0;background:none;padding:2px 0;text-align:left;font-size:12px;color:var(--ink)}
+.trip-bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.trip-bar-track{display:flex;height:14px;border-radius:7px;background:#EDEFF2;overflow:hidden}
+.trip-bar-track i{display:block;height:100%}
+.trip-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:16px;font-size:11px;color:#64748B}
+.trip-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.trip-table-wrap{overflow-x:auto}
+.trip-table{width:100%;border-collapse:collapse;font-size:12px}
+.trip-table th{text-align:right;font-weight:600;color:#64748B;padding:6px 8px;border-bottom:1px solid #DDE1E6}
+.trip-table td{text-align:right;padding:10px 8px;border-bottom:1px solid #EDEFF2;white-space:nowrap}
+.trip-table th:first-child,.trip-table td:first-child{text-align:left;white-space:normal}
+.trip-table tbody tr{cursor:pointer}.trip-table tbody tr:hover,.trip-table tbody tr:focus-visible{background:#F8F9FA;outline:none}
+.trip-table td small{display:block;font-size:10px;color:#64748B;margin-top:2px}.trip-table td small.over{color:#C23B22}
+.trip-untagged-list{display:grid;gap:8px}
+.trip-untagged-row{display:grid;grid-template-columns:86px minmax(0,1fr) auto minmax(120px,160px) minmax(110px,140px);gap:10px;align-items:center;font-size:12px;border-top:1px solid #EDEFF2;padding-top:8px}
+.trip-untagged-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trip-untagged-date{color:#64748B}
+.trip-untagged-row select{height:32px;border:1px solid #DDE1E6;border-radius:6px;background:#fff;font-size:11px;padding:0 8px;min-width:0}
+.trip-more{margin:10px 0 0;font-size:11px;color:#64748B}
+#trip-modal{z-index:60}
+@media(max-width:900px){.trips-grid{grid-template-columns:1fr}.trip-untagged-row{grid-template-columns:1fr 1fr;grid-template-areas:"d a" "t t" "s k"}.trip-untagged-row>:nth-child(1){grid-area:d}.trip-untagged-row>:nth-child(2){grid-area:t}.trip-untagged-row>:nth-child(3){grid-area:a;text-align:right}.trip-untagged-row>:nth-child(4){grid-area:s}.trip-untagged-row>:nth-child(5){grid-area:k}.trip-home-actions{width:100%;justify-content:space-between}}
+.trip-guess{font-size:10px;font-weight:700;background:#FFF1C2;color:#7A5B00;border-radius:999px;padding:2px 7px;margin-left:6px}
+.trip-guess-banner{background:#FFF8DB;border:1px solid #F0DE9A;border-radius:12px;padding:10px 14px;font-size:12px;margin:0 0 14px}
+.trip-review summary{cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:700;font-size:13px}
+.trip-review{margin-bottom:14px}
+.trip-newkind{grid-column:1/-1;display:flex;gap:8px;align-items:center}.trip-newkind input{flex:1;min-width:0}.trip-newkind.hidden{display:none}
+.trip-link{background:none;border:0;padding:0;margin-left:8px;color:var(--green-dark);font-weight:700;font-size:inherit;cursor:pointer;text-decoration:underline}
+.trip-compact{display:flex;align-items:center;gap:6px;background:var(--mint);border-radius:12px;padding:10px 14px;font-size:12px;margin:0 0 14px}
+.trip-detail-head{display:grid;gap:12px;margin-bottom:14px}.trip-detail-head h2{margin:6px 0 2px}.trip-detail-head p{margin:0;color:var(--muted);font-size:12px}
+.trip-detail-numbers{display:flex;gap:28px;flex-wrap:wrap}.trip-detail-numbers small{display:block;color:var(--muted);font-size:11px}.trip-detail-numbers b{font-size:20px}
+.trip-budget{height:8px;border-radius:99px;background:var(--line);overflow:hidden}.trip-budget span{display:block;height:100%;background:var(--green)}.trip-budget span.over{background:var(--coral)}
+.trip-detail-actions{display:flex;gap:10px;flex-wrap:wrap}
+.trip-types{display:grid;gap:6px}.trip-type-row{display:grid;grid-template-columns:110px 1fr auto 38px;align-items:center;gap:10px;background:none;border:1px solid transparent;border-radius:10px;padding:8px;font:inherit;color:var(--ink);cursor:pointer;text-align:left}
+.trip-type-row:hover,.trip-type-row:focus-visible{background:var(--paper)}.trip-type-row.on{border-color:var(--green);background:var(--mint)}
+.trip-type-name{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700}.trip-type-name i,.trip-ex-kind i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.trip-type-bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden}.trip-type-bar span{display:block;height:100%;border-radius:99px}.trip-type-row small{color:var(--muted);font-size:11px;text-align:right}
+.trip-days{display:flex;gap:4px;overflow-x:auto;padding-bottom:6px;align-items:flex-end}
+.trip-day{flex:0 0 38px;display:grid;gap:4px;background:none;border:1px solid transparent;border-radius:8px;padding:4px 2px;font:inherit;color:var(--muted);cursor:pointer}
+.trip-day:hover,.trip-day:focus-visible{background:var(--paper)}.trip-day.on{border-color:var(--green);background:var(--mint)}
+.trip-day-plot{height:130px;display:flex;align-items:flex-end;justify-content:center}.trip-day-col{width:22px;display:flex;flex-direction:column-reverse;border-radius:5px 5px 0 0;overflow:hidden;min-height:0}.trip-day-col i{display:block;min-height:1px}
+.trip-day-label{font-size:10px;text-align:center;white-space:nowrap}
+.trip-chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.trip-chip{background:var(--mint);color:var(--green-dark);border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700}
+.trip-chip button{background:none;border:0;cursor:pointer;font-size:14px;color:inherit}.trip-chip-total{font-size:12px;color:var(--muted)}
+.trip-ex-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}.trip-ex-list li{display:grid;grid-template-columns:56px 1fr auto auto;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px}
+.trip-ex-date{color:var(--muted);font-size:12px}.trip-ex-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trip-ex-kind{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+.trip-none{color:var(--muted);font-size:12px}
+.trip-lock-chip{margin:0 0 12px;padding:6px 12px;border-radius:99px;background:var(--mint);color:var(--green-dark);font-weight:700;font-size:12px;width:fit-content}.trip-lock-chip.hidden{display:none}
+#transaction-modal.trip-locked .transaction-type-field,#transaction-modal.trip-locked #category-field,#transaction-modal.trip-locked #trip-fields>label:first-child{display:none!important}
+@media(max-width:560px){.trip-type-row{grid-template-columns:90px 1fr auto}.trip-type-row small{display:none}.trip-ex-list li{grid-template-columns:48px 1fr auto}.trip-ex-kind{display:none}}
+.trip-group-field{display:grid;gap:10px}.trip-group-new{display:grid;gap:10px}.trip-group-new.hidden{display:none}
+.trip-friends{margin:6px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}.trip-friend{display:inline-flex;align-items:center;gap:5px;background:var(--paper);border-radius:99px;padding:2px 10px 2px 3px;font-size:12px;color:var(--ink)}
+.trip-friend i{width:18px;height:18px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:10px;font-style:normal;font-weight:700}
+.trip-split{margin-bottom:14px}.trip-split .panel-heading{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.trip-split-choice{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}.trip-split-choice.hidden{display:none}
+.trip-split-choice button:not(.trip-link){border:1px solid var(--line);background:var(--white);border-radius:99px;padding:6px 14px;font:inherit;font-size:12px;font-weight:700;color:var(--ink);cursor:pointer}
+.trip-split-choice button[aria-pressed="true"]{background:var(--mint);border-color:var(--green);color:var(--green-dark)}
+#transaction-modal.trip-split-form .share-mode,#transaction-modal.trip-split-form #group-name-field{display:none!important}
+
+/* Transactions opened from the cash flow */
+.cash-pin{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px;padding:12px 16px;background:#F4FBD0;border:1px solid #E3EE9C;border-left:4px solid #D4F038;border-radius:12px;font-size:13px;font-weight:600;color:#121417}
+.cash-pin span{flex:1 1 260px}.cash-pin.hidden{display:none}
+/* Home card first, larger type */
+.trip-home{padding:20px 24px;margin-bottom:18px}
+.trip-home-label{font-size:12px}.trip-home strong{font-size:clamp(24px,3vw,30px)}.trip-home small{font-size:14px}
+.trip-home .trip-home-register{min-height:44px;font-size:15px;padding:0 20px}.trip-home-link{font-size:14px}
+/* Trip dialog: people as chips */
+.trip-people{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.trip-person{border:1px solid var(--line);background:var(--white);border-radius:99px;padding:8px 14px;min-height:40px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer}
+.trip-people-ro .trip-person{cursor:default;background:var(--paper)}
+.trip-person.on{background:var(--mint);border-color:var(--green);color:var(--green-dark);font-weight:700}
+.trip-person-plus{border-style:dashed;color:var(--muted)}
+.trip-person-add{display:flex;gap:8px;margin-top:8px}.trip-person-add.hidden{display:none}.trip-person-add input{flex:1;min-width:0;min-height:44px}
+/* Quick register: compact form */
+.trip-kind-chips,.trip-quick-line,.trip-currency-toggle{display:none}
+#transaction-modal.trip-locked .modal-card{width:min(700px,100%);max-width:700px}
+#transaction-modal.trip-locked .modal-head p,#transaction-modal.trip-locked .receipt-picker,#transaction-modal.trip-locked .ai-privacy-note,#transaction-modal.trip-locked .field-hint,#transaction-modal.trip-locked #category-auto,#transaction-modal.trip-locked #trip-fields>label,#transaction-modal.trip-locked #amount-currency-chip{display:none!important}
+#transaction-modal.trip-locked #expense-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:15px}
+#transaction-modal.trip-locked #expense-form>*{order:50}
+#transaction-modal.trip-locked .trip-lock-chip{order:0;font-size:14px}
+#transaction-modal.trip-locked .trip-split-choice{order:1}
+#transaction-modal.trip-locked .trip-split-choice button:not(.trip-link){font-size:14px;min-height:40px}
+#transaction-modal.trip-locked .trip-amount-row,#transaction-modal.trip-locked .trip-account-row{display:contents}
+#transaction-modal.trip-locked .trip-amount-field{order:2;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:end}
+#transaction-modal.trip-locked .trip-amount-field>input{grid-column:1;grid-row:2;font-size:28px;font-weight:700;min-height:60px}
+#transaction-modal.trip-locked .trip-amount-field>.trip-currency-toggle{display:flex;grid-column:2;grid-row:2;gap:6px;align-self:stretch}
+#transaction-modal.trip-locked .trip-currency-toggle button,#transaction-modal.trip-locked .trip-chip-kind{border:1px solid var(--line);background:var(--white);border-radius:12px;padding:0 14px;min-height:44px;font:inherit;font-size:14px;font-weight:700;color:var(--ink);cursor:pointer}
+#transaction-modal.trip-locked .trip-chip-kind{border-radius:99px;padding:8px 14px;min-height:40px;font-weight:400}
+#transaction-modal.trip-locked .trip-currency-toggle button[aria-pressed="true"],#transaction-modal.trip-locked .trip-chip-kind[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff;font-weight:700}
+#transaction-modal.trip-locked .entry-guard{order:3;margin:0;font-size:14px;padding:10px 12px}
+#transaction-modal.trip-locked #account-field{order:4}
+#transaction-modal.trip-locked .trip-name-field{order:5}
+#transaction-modal.trip-locked #trip-fields{order:6;display:block}
+#transaction-modal.trip-locked .trip-kind-chips{display:flex;flex-wrap:wrap;gap:8px}
+#transaction-modal.trip-locked .trip-quick-line{display:block;order:7;margin:0;font-size:14px;color:var(--muted)}
+#transaction-modal.trip-locked .trip-quick-line .trip-link{margin:0;font-size:14px}
+#transaction-modal.trip-locked .trip-date-field{display:none;order:8}
+#transaction-modal.trip-locked .trip-lock-expanded .trip-date-field{display:block}
+#transaction-modal.trip-locked .shared-fields{order:9}
+#transaction-modal.trip-locked .form-error{order:10}
+#transaction-modal.trip-locked .modal-actions{order:11;position:sticky;bottom:0;background:var(--white);padding:12px 0 4px;margin:0}
+#transaction-modal.trip-locked input,#transaction-modal.trip-locked select{min-height:44px;font-size:15px}
+#transaction-modal.trip-locked .trip-amount-field>input{min-height:60px;font-size:28px}
+#transaction-modal.trip-locked .field-label{font-size:14px}
+#transaction-modal.trip-locked label.ai-filled::after{font-size:13px}
+#transaction-modal.trip-locked .modal-actions .primary-button{min-height:48px;font-size:16px}
+#transaction-modal.trip-locked .voice-to-manual,#transaction-modal.trip-locked .entry-to-voice{font-size:14px}
+/* the "You said" box becomes one compact line */
+#transaction-modal.trip-locked [data-entry="review"] .voice-entry{flex-direction:row;flex-wrap:wrap;align-items:center;text-align:left;gap:4px 10px;padding:8px 12px;margin:6px 0}
+#transaction-modal.trip-locked [data-entry="review"] .voice-entry .mic-button{width:32px;height:32px;font-size:14px}
+#transaction-modal.trip-locked [data-entry="review"] #voice-title{display:none}
+#transaction-modal.trip-locked [data-entry="review"] #voice-transcript{order:1;flex:1 1 100%;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#transaction-modal.trip-locked [data-entry="review"] #voice-status{font-size:14px;order:2}
+@media(min-width:720px){
+#transaction-modal.trip-locked #expense-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:22px}
+#transaction-modal.trip-locked .trip-lock-chip{grid-column:1/-1;grid-row:1}
+#transaction-modal.trip-locked .trip-amount-field{grid-column:1;grid-row:2}
+#transaction-modal.trip-locked #account-field{grid-column:2;grid-row:2}
+#transaction-modal.trip-locked .trip-name-field{grid-column:1;grid-row:3}
+#transaction-modal.trip-locked .trip-split-choice{grid-column:2;grid-row:3}
+#transaction-modal.trip-locked #trip-fields{grid-column:1;grid-row:4}
+#transaction-modal.trip-locked .trip-quick-line{grid-column:2;grid-row:4}
+#transaction-modal.trip-locked .trip-date-field{grid-column:2;grid-row:5}
+#transaction-modal.trip-locked .entry-guard{grid-column:1/-1;grid-row:6}
+#transaction-modal.trip-locked .shared-fields{grid-column:1/-1;grid-row:7}
+#transaction-modal.trip-locked .form-error{grid-column:1/-1;grid-row:8}
+#transaction-modal.trip-locked .modal-actions{grid-column:1/-1;grid-row:9}
+}
+@media(max-width:719px){#transaction-modal.trip-locked .modal-card{width:100%;max-width:none;padding-left:16px;padding-right:16px}}
+
+/* Trip entry points: Voice / Manual icon buttons */
+.trip-home-actions{gap:10px}
+.trip-home .trip-home-register{display:inline-flex;align-items:center;gap:8px}
+.trip-home .trip-home-manual{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.55);border-radius:10px;font-weight:700}
+.trip-detail-actions .primary-button,.trip-detail-actions .secondary-button{display:inline-flex;align-items:center;gap:8px;min-height:44px}
+
+/* Nicknames */
+.person-aliases{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.person-aliases-label{font-size:14px;color:var(--muted,#667085);font-weight:700}
+.person-alias{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line,#d9dee7);border-radius:999px;padding:4px 6px 4px 12px;font-size:14px;background:#fff}
+.person-alias button{border:0;background:none;font-size:18px;line-height:1;min-width:28px;min-height:28px;cursor:pointer}
+.person-aliases input{min-height:36px;font-size:14px;border:1px solid var(--line,#d9dee7);border-radius:10px;padding:0 10px;width:150px}
+.trip-person small{display:block;font-size:12px;font-weight:500;opacity:.7}
+
+/* Add transaction: the roomy form (entry-ui.js). Same look as the trip quick form, for every kind. */
+#transaction-modal .kind-seg{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 14px}
+#transaction-modal .kind-seg button{flex:1 1 auto;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--white);font:inherit;font-size:14px;font-weight:700;color:var(--ink);cursor:pointer}
+#transaction-modal .kind-seg button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+#transaction-modal .kind-seg button:disabled{opacity:.4;cursor:not-allowed}
+#transaction-modal.tx-roomy .transaction-type-field{display:none!important}
+#transaction-modal:is([data-entry="choose"],[data-entry="voice"]) .kind-seg,#transaction-modal.trip-locked .kind-seg{display:none}
+#transaction-modal #account-field{position:relative}
+#transaction-modal #account-field>select{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;left:0;bottom:0}
+.acct-combo{position:relative}
+.acct-current{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--white);font:inherit;font-size:15px;color:var(--ink);cursor:pointer;text-align:left}
+.acct-current::after{content:"▾";color:var(--muted);margin-left:auto;padding-left:8px}
+.acct-name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-none{color:var(--muted);font-weight:500}
+.acct-cur{font-size:12px;font-weight:700;border-radius:99px;background:var(--mint);color:var(--green-dark);padding:2px 8px}
+.acct-panel{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 6px);background:var(--white);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(18,20,23,.16);padding:10px}
+.acct-panel input{width:100%;min-height:42px;font-size:15px;margin-bottom:8px}
+.acct-list{max-height:240px;overflow:auto;display:grid;gap:4px}
+.acct-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;font:inherit;font-size:15px;color:var(--ink);cursor:pointer;text-align:left}
+.acct-row:hover,.acct-row[aria-selected="true"]{background:var(--paper)}
+.acct-group{font-size:13px;font-weight:700;color:var(--muted);padding:6px 4px 2px}
+.tx-currency-toggle{display:flex;gap:6px}
+.tx-currency-toggle button{border:1px solid var(--line);background:var(--white);border-radius:12px;padding:0 14px;min-height:44px;font:inherit;font-size:14px;font-weight:700;color:var(--ink);cursor:pointer}
+.tx-currency-toggle button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+.tx-currency-note{font-size:14px;color:#b4492f}
+#transaction-modal.tx-roomy:not(.trip-locked) .modal-card{width:min(720px,100%);max-width:720px;padding-left:28px;padding-right:28px}
+#transaction-modal.tx-roomy:not(.trip-locked) #expense-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px 18px;font-size:15px}
+#transaction-modal.tx-roomy:not(.trip-locked) :where(#expense-form)>*{order:30;grid-column:1/-1;min-width:0}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-row,#transaction-modal.tx-roomy:not(.trip-locked) .trip-account-row{display:contents}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field{order:1;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:end;font-size:14px}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field>input{grid-column:1;grid-row:2;font-size:28px;font-weight:700;min-height:60px}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field>.tx-currency-toggle{grid-column:2;grid-row:2;align-self:stretch}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field>.tx-currency-toggle.hidden{display:none}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field>.tx-currency-note{grid-column:1/-1;grid-row:3}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-date-field{order:2}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-name-field{order:3}
+#transaction-modal.tx-roomy:not(.trip-locked) #category-field,#transaction-modal.tx-roomy:not(.trip-locked) #income-category-field{order:4}
+#transaction-modal.tx-roomy:not(.trip-locked) #account-field{order:5}
+#transaction-modal.tx-roomy:not(.trip-locked) .modal-actions{order:99;position:sticky;bottom:0;background:var(--white);padding:12px 0 4px;margin-top:4px;border-top:1px solid var(--line);z-index:3}
+#transaction-modal.tx-roomy:not(.trip-locked) .modal-actions .primary-button{min-height:48px;font-size:15px}
+#transaction-modal.tx-roomy:not(.trip-locked) .field-label,#transaction-modal.tx-roomy:not(.trip-locked) .field-hint,#transaction-modal.tx-roomy:not(.trip-locked) .type-change-note{font-size:14px}
+#transaction-modal.tx-roomy:not(.trip-locked) .field-label input:not([type=checkbox]):not([type=radio]),#transaction-modal.tx-roomy:not(.trip-locked) .field-label select{min-height:46px;font-size:15px}
+#transaction-modal.tx-roomy:not(.trip-locked) .trip-amount-field>input{min-height:60px;font-size:28px}
+@media(min-width:720px){
+  #transaction-modal.tx-roomy:not(.trip-locked) #expense-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #transaction-modal.tx-roomy:not(.trip-locked) #expense-form .trip-amount-field,#transaction-modal.tx-roomy:not(.trip-locked) #expense-form .trip-date-field,#transaction-modal.tx-roomy:not(.trip-locked) #expense-form #category-field,#transaction-modal.tx-roomy:not(.trip-locked) #expense-form #income-category-field,#transaction-modal.tx-roomy:not(.trip-locked) #expense-form #account-field{grid-column:auto}
+  #transaction-modal.tx-roomy:not(.trip-locked) #expense-form .trip-name-field{grid-column:1/-1}
+}
+@media(max-width:719px){#transaction-modal.tx-roomy:not(.trip-locked) .modal-card{width:100%;max-width:none;padding-left:16px;padding-right:16px}}
+
+.tx-currency-toggle.hidden,.tx-currency-note.hidden,.acct-panel.hidden{display:none!important}
+
+/* One style for every "add" entry: Voice, Manual, Split a bill as three icon buttons with a label */
+.quick-add{gap:6px}
+.quick-add>strong{font-size:13px;font-weight:600;color:var(--muted)}
+.quick-add>div{gap:10px}
+.quick-add button{flex-direction:column;gap:4px;min-width:84px;min-height:64px;padding:8px 14px;font-size:14px;line-height:1.2;background:var(--white);color:var(--ink);border:1px solid var(--line)}
+.quick-add button[data-quick-add="voice"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.quick-add [data-icon]{width:22px;height:22px}
+.entry-choice{grid-template-columns:repeat(3,1fr)}
+.entry-choice button{padding:18px 8px;min-height:88px}
+.entry-choice small{display:none}
+.entry-choice strong{font-size:14px}
+#choose-bill{grid-column:auto;padding:18px 8px}
+.trip-home-actions,.trip-detail-actions{display:flex;gap:10px}
+.trip-home .trip-home-register,.trip-detail-actions .primary-button,.trip-detail-actions .secondary-button{flex-direction:column;justify-content:center;gap:4px;min-width:76px;min-height:64px;padding:8px 14px;font-size:14px;line-height:1.2}
+.trip-detail-actions .cancel-button{align-self:center}
+@media(max-width:560px){.quick-add button{min-width:0}.trip-home-actions{width:100%}.trip-home-actions button{flex:1}.trip-detail-actions button{flex:1}}
+
+/* The form stays hidden while choosing how to add, or recording */
+#transaction-modal.tx-roomy:is([data-entry="choose"],[data-entry="voice"]) #expense-form{display:none}
+
+/* Paid from: grouped account chips */
+.acct-panel{max-height:min(70vh,520px);display:flex;flex-direction:column}
+.acct-list{display:block;max-height:none;overflow:auto;flex:1}
+.acct-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin:4px 0 8px}
+.acct-row{border:1px solid var(--line);background:var(--white);min-height:44px;padding:6px 12px;font-size:14px;line-height:1.25;flex-wrap:wrap;justify-content:flex-start}
+.acct-row .acct-name{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.acct-row[aria-selected="true"]{background:var(--mint);border-color:var(--green);color:var(--green-dark)}
+.acct-group{display:block;font-size:14px;margin-top:6px}
+@media(min-width:720px){.acct-panel{left:auto;right:0;width:max(100%,440px)}}
+
+/* The account list opens as a centred sheet so the modal never clips it */
+#transaction-modal .acct-panel{position:fixed;left:50%;right:auto;top:50%;transform:translate(-50%,-50%);width:min(540px,92vw);max-height:80vh;z-index:300;box-shadow:0 0 0 100vmax rgba(18,20,23,.35),0 16px 40px rgba(18,20,23,.25)}
+#transaction-modal .acct-panel.hidden{display:none}
+
+/* New account: add a currency */
+.currency-add{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:-4px 0 8px}
+.currency-add .text-link{font-size:14px;min-height:44px}
+.currency-add-form{display:flex;gap:8px;align-items:center}
+.currency-add-form input{width:110px;min-height:44px;font-size:16px;text-transform:uppercase;border:1px solid var(--line);border-radius:10px;padding:0 12px}
+.currency-add-form .secondary-button{min-height:44px;font-size:14px}
+.currency-add-error{flex-basis:100%;font-size:14px;color:#b4492f}
+.currency-add.hidden,.currency-add-form.hidden,.currency-add-error.hidden{display:none!important}
+
+/* Home: icons that were invisible, bigger entry icons, more life */
+/* The little arrows on the three summary cards inherited the card's text colour and vanished into their own circle. */
+.home-cards .summary-card .card-topline span.card-arrow{display:inline-grid;place-items:center;width:28px;height:28px;font-size:15px;font-weight:700;line-height:1;flex:none;transition:transform .18s ease}
+.home-cards .balance-card .card-topline span.card-arrow{background:#D4F038;color:#121417}
+.home-cards .owe-card .card-topline span.card-arrow{background:#121417;color:#D4F038}
+.home-cards .spend-card .card-topline span.card-arrow{background:#fff;color:#3E4654}
+.home-cards .summary-card:hover .card-arrow,.home-cards .summary-card:focus-visible .card-arrow{transform:translate(2px,-2px)}
+/* Entry icons: big targets (96 x 88), icon 30px, label 15px */
+.quick-add button{min-width:96px;min-height:88px;padding:10px 16px;gap:6px;font-size:15px}
+.quick-add [data-icon]{width:30px;height:30px}
+.quick-add [data-icon] .bi{width:30px;height:30px}
+.quick-add>strong{font-size:14px}
+.quick-add button:active{transform:scale(.96)}
+.entry-choice button{min-height:104px}
+.entry-choice [data-icon] .bi{width:32px;height:32px}
+@media(max-width:560px){.quick-add button{min-width:0;min-height:84px}}
+/* A softer, deeper Home */
+#overview-view{position:relative;isolation:isolate}
+#overview-view::before{content:"";position:absolute;left:0;right:0;top:-28px;height:460px;z-index:-1;pointer-events:none;background:radial-gradient(620px 280px at 10% 0%,rgba(212,240,56,.30),transparent 70%),radial-gradient(540px 260px at 95% 6%,rgba(125,170,255,.20),transparent 70%),linear-gradient(180deg,rgba(255,255,255,.7),transparent)}
+#overview-view .panel,#overview-view .summary-card{box-shadow:0 1px 2px rgba(18,20,23,.05),0 10px 28px rgba(18,20,23,.07)}
+#overview-view .summary-card,#overview-view .panel{transition:transform .2s ease,box-shadow .2s ease}
+@media(hover:hover){
+  .home-cards .summary-card:hover{transform:translateY(-3px);box-shadow:0 2px 4px rgba(18,20,23,.08),0 16px 36px rgba(18,20,23,.14)}
+  #overview-view .panel:hover{box-shadow:0 2px 4px rgba(18,20,23,.06),0 14px 32px rgba(18,20,23,.10)}
+}
+.home-cards .summary-card:active{transform:scale(.985)}
+@keyframes buddi-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#overview-view.view-panel:not(.hidden) .home-cards .summary-card,#overview-view.view-panel:not(.hidden) .panel{animation:buddi-rise .45s ease both}
+#overview-view.view-panel:not(.hidden) .home-cards .summary-card:nth-child(2){animation-delay:.06s}
+#overview-view.view-panel:not(.hidden) .home-cards .summary-card:nth-child(3){animation-delay:.12s}
+@media(prefers-reduced-motion:reduce){
+  #overview-view *,.quick-add button,.home-cards .card-arrow{animation:none!important;transition:none!important}
+  .home-cards .summary-card:hover,.home-cards .summary-card:active,.quick-add button:active{transform:none}
+}
+.home-cards .card-topline{gap:8px}
+
+/* Friction fixes */
+#transaction-modal .modal-card{scroll-padding-bottom:120px}
+#transaction-modal #expense-form{padding-bottom:12px}
+.auth-links{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+.auth-links .text-link{font-size:14px;min-height:44px}
+.auth-links.hidden{display:none}

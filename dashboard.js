@@ -136,7 +136,7 @@
       } else if (tx.kind === 'shared_receivable') add('friends', 'You paid for friends', tx.counterpartyName || 'No name', -tx.amount);
       else if (tx.kind === 'settlement_received') add('friends', 'Friends paid you back', tx.counterpartyName || 'No name', tx.amount);
       else if (tx.kind === 'settlement_paid') add('friends', 'You paid friends back', tx.counterpartyName || 'No name', -tx.amount);
-      else if (tx.kind === 'balance_adjustment' && tx.category === 'Loan') add('fin', tx.adjustmentDirection === 'increase' ? 'Loan money in' : 'Loan money out', tx.title || 'Loan', tx.adjustmentDirection === 'increase' ? tx.amount : -tx.amount, 'loans');
+      else if (tx.kind === 'balance_adjustment' && tx.category === 'Loan') add('fin', tx.title || 'Loan', tx.title || 'Loan', tx.adjustmentDirection === 'increase' ? tx.amount : -tx.amount, 'loans');
     }
     return list;
   }
@@ -318,7 +318,9 @@
     return { yearly, keys, sections, net, running };
   }
   const whole = value => { const round = Math.round(value); return (round < 0 ? '−' : '') + Math.abs(round).toLocaleString('en-US'); };
+  const cellStore = new Map();
   function cashFlow(rows, range, current) {
+    cellStore.clear();
     const { yearly, keys, sections, net, running } = flowData(rows, range);
     if (!sections.length) return empty('No money moved in this period.');
     const folded = foldedNow(), none = '<td class="is-none">–</td>', green = '47,125,91', red = '226,125,107', tintOf = (section, group) => section.id === 'in' || group === 'earned' ? green : section.id === 'out' || group === 'paid' ? red : '';
@@ -328,8 +330,9 @@
       const tint = tintOf(section, item.group), good = tint === red ? value < 0 : value > 0, title = item.name + ', ' + whenName(key);
       // Pointing at an amount, or pressing it, tells what it is made of: the biggest ones, in order of date.
       const all = item.parts.get(key), days = [...all].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 6).sort((a, b) => a.day.localeCompare(b.day));
+      const cellId = cellStore.size; cellStore.set(cellId, { title, total:value, current, rows:all });
       const lines = days.map(row => fullDate(row.day) + ' · ' + (section.id === 'friends' ? row.detail : String(row.tx.title || row.detail).replaceAll('|', ' ')) + ' · ' + signed(row.value, current)).concat(all.length > days.length ? ['and ' + (all.length - days.length) + ' more'] : []);
-      return '<td' + (tint && good ? ' style="background:rgba(' + tint + ',' + (0.07 + 0.38 * Math.min(1, Math.abs(value) / max)).toFixed(2) + ')"' : '') + '><button type="button" data-cell="' + kind + '" data-sec="' + section.id + '" data-group="' + item.group + '" data-focus="' + esc('cell' + section.id + item.group + item.key + key) + '"' + tipOf(title, signed(value, current), ...lines) + ' aria-label="' + esc(title + ', ' + signed(value, current)) + '">' + whole(value) + '</button></td>';
+      return '<td' + (tint && good ? ' style="background:rgba(' + tint + ',' + (0.07 + 0.38 * Math.min(1, Math.abs(value) / max)).toFixed(2) + ')"' : '') + '><button type="button" data-cell="' + kind + '" data-cellid="' + cellId + '" data-sec="' + section.id + '" data-group="' + item.group + '" data-focus="' + esc('cell' + section.id + item.group + item.key + key) + '"' + tipOf(title, signed(value, current), ...lines) + ' aria-label="' + esc(title + ', ' + signed(value, current)) + '">' + whole(value) + '</button></td>';
     }).join('') + '<td class="is-total">' + whole(item.total) + '</td>';
     const flat = (item, toned) => keys.map(key => { const value = item.cells.get(key) || 0; return '<td' + (toned ? ' class="' + (value < -0.5 ? 'is-bad' : value > 0.5 ? 'is-good' : '') + '"' : '') + '>' + whole(value) + '</td>'; }).join('') + '<td class="is-total' + (toned ? item.total < -0.5 ? ' is-bad' : item.total > 0.5 ? ' is-good' : '' : '') + '">' + whole(item.total) + '</td>';
     const expand = (id, name, open) => '<button type="button" class="dash-expand" data-expand="' + esc(id) + '" data-focus="' + esc('open' + id) + '" aria-expanded="' + open + '"><span aria-hidden="true">' + (open ? '−' : '+') + '</span>' + esc(name) + '</button>';
@@ -695,7 +698,7 @@
     if (data.expand) { if (!dash.open.delete(data.expand)) dash.open.add(data.expand); keepFocusAndScroll(); return true; }
     if (data.more === 'cats') { dash.allCats = !dash.allCats; keepFocus(board); return true; }
     if (data.more === 'details') { dash.allDetails = !dash.allDetails; keepFocus(board); return true; }
-    if (data.cell) { showTip(button); return true; }
+    if (data.cell) { openCell(Number(data.cellid)); return true; }
     if (data.month) {
       dash.month = dash.month === data.month ? '' : data.month;
       if (dash.month && !rangeOf(periodNow()).months.includes(dash.month)) savePreferences({ trendMonths:'y' + dash.month.slice(0, 4) }); // a month from another year opens that year
@@ -707,6 +710,43 @@
     redraw();
     return true;
   }
+  // Pressing an amount opens Transactions with just the operations behind it, and a way back to the cash flow.
+  let pin = null;
+  const pinBar = document.createElement('div');
+  pinBar.className = 'cash-pin hidden'; pinBar.id = 'cash-pin';
+  pinBar.innerHTML = '<span id="cash-pin-text"></span><button type="button" class="secondary-button" id="cash-pin-back">← Back to cash flow</button><button type="button" class="text-link" id="cash-pin-clear">Show all transactions</button>';
+  byId('transaction-results').prepend(pinBar);
+  function unpin(clearDates = true) {
+    if (!pin) return;
+    pin = null; pinBar.classList.add('hidden');
+    if (clearDates) { byId('filter-start-date').value = ''; byId('filter-end-date').value = ''; }
+    refilterTransactions();
+  }
+  const baseFiltered = filteredTransactions;
+  filteredTransactions = function () {
+    if (!pin) return baseFiltered.apply(this, arguments);
+    const rows = state.transactions.filter(tx => pin.ids.has(tx.id));
+    byId('transaction-filter-status').classList.remove('filter-error');
+    byId('transaction-filter-status').textContent = 'Showing ' + rows.length + ' of ' + state.transactions.length + ' transactions';
+    return rows;
+  };
+  function openCell(id) {
+    const entry = cellStore.get(id); if (!entry || !entry.rows.length) return;
+    tip.classList.add('hidden');
+    const days = entry.rows.map(row => row.day).sort();
+    pin = { ids:new Set(entry.rows.map(row => row.tx.id)) };
+    byId('cash-pin-text').textContent = entry.title + ': ' + pin.ids.size + (pin.ids.size === 1 ? ' operation' : ' operations') + ', ' + signed(entry.total, entry.current) + ' in total.';
+    pinBar.classList.remove('hidden');
+    byId('transaction-search').value = ''; for (const control of ['filter-type', 'filter-currency', 'filter-account']) byId(control).value = 'all';
+    byId('filter-start-date').value = days[0]; byId('filter-end-date').value = days[days.length - 1];
+    setView('transactions'); refilterTransactions(); window.scrollTo(0, 0);
+  }
+  byId('cash-pin-back').addEventListener('click', () => { unpin(); setView('statistics'); });
+  byId('cash-pin-clear').addEventListener('click', () => unpin());
+  for (const control of ['transaction-search', 'filter-type', 'filter-currency', 'filter-account', 'filter-start-date', 'filter-end-date']) for (const type of ['input', 'change']) byId(control).addEventListener(type, () => { if (pin) { pin = null; pinBar.classList.add('hidden'); } });
+  byId('clear-transaction-filters')?.addEventListener('click', () => { if (pin) { pin = null; pinBar.classList.add('hidden'); } });
+  const basePinView = setView;
+  setView = function (view) { if (view !== 'transactions' && pin) unpin(); return basePinView.apply(this, arguments); };
   function keepFocusAndScroll() { const left = view.querySelector('.dash-table-wrap')?.scrollLeft || 0; keepFocus(board); const wrap = view.querySelector('.dash-table-wrap'); if (wrap) wrap.scrollLeft = left; }
   byId('dash-board').addEventListener('click', event => pressBoard(event.target));
   byId('dash-board').addEventListener('keydown', event => { if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('g[role="button"]') && pressBoard(event.target)) event.preventDefault(); });

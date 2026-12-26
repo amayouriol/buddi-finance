@@ -1,14 +1,16 @@
 import { corsHeaders, isSignedIn } from '../_shared/access.ts';
 
 const categories = ['Groceries', 'Eating Out', 'Transport', 'House', 'Fun', 'Life style', 'Utilities', 'Other expense', 'unknown'];
-const currencies = ['USD', 'PEN', 'unknown'];
+// Any ISO 4217 code (three capital letters), or 'unknown'.
+const isCurrency = (value: unknown) => typeof value === 'string' && /^[A-Z]{3}$/.test(value);
+const currencyField = { type: 'string', description: 'ISO 4217 code such as USD, PEN, EUR, MXN, JPY, or unknown' };
 
 const schema = {
   type: 'object',
   properties: {
     description: { type: 'string' },
     amount: { type: 'number' },
-    currency: { type: 'string', enum: currencies },
+    currency: currencyField,
     category: { type: 'string', enum: categories },
     date: { type: 'string' },
     clarifying_question: { type: 'string' },
@@ -63,7 +65,7 @@ Use the final amount paid (grand total), not subtotal, tax, or tip alone. If sev
 If there is no clear purchase, return amount 0 and ask one short clarifying question.
 Do not choose a transaction type; a receipt cannot tell whether the user wants to record a personal or shared expense.
 Return a concise merchant/description. Choose category only from: Groceries, Eating Out, Transport, House, Fun, Life style, Utilities, Other expense. Otherwise use "unknown".
-Currency must be USD or PEN only when the symbol/code and context identify it clearly; a bare $ is ambiguous, so return "unknown".
+Currency is the ISO 4217 code (USD, PEN, EUR, MXN, JPY…) only when the symbol/code and context identify it clearly; a bare $ is ambiguous, so return "unknown".
 Use YYYY-MM-DD only for a clearly printed transaction date. If absent or unreadable return an empty string. Use current date ${today} only if the receipt explicitly says today.
 Return JSON matching the requested schema, with no commentary outside JSON.`;
 
@@ -95,7 +97,7 @@ Return JSON matching the requested schema, with no commentary outside JSON.`;
     const draft = {
       description: cleanText(parsed.description),
       amount: Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0,
-      currency: currencies.includes(parsed.currency) ? parsed.currency : 'unknown',
+      currency: isCurrency(parsed.currency) ? parsed.currency : 'unknown',
       category: categories.includes(parsed.category) ? parsed.category : 'unknown',
       date: typeof parsed.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : '',
       clarifyingQuestion: cleanText(parsed.clarifying_question, 180),

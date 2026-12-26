@@ -2088,6 +2088,9 @@
   }
   attachNewCategory('category', () => 'expense', name => { syncCategoryOptions(); document.getElementById('category').value = name; });
   attachNewCategory('income-category', () => 'income', name => refreshIncomeCategoryOptions(name));
+  const chooseIn = id => name => { const select = document.getElementById(id); if (![...select.options].some(option => option.value === name)) select.add(new Option(name, name)); select.value = name; };
+  attachNewCategory('bill-category', () => 'expense', chooseIn('bill-category'));
+  attachNewCategory('shared-item-category', () => 'expense', chooseIn('shared-item-category'));
   attachNewCategory('budget-category', () => document.getElementById('budget-kind').value, name => { refreshBudgetCategoryOptions(name); syncBudgetForm(); });
   document.getElementById('settings-name-form').addEventListener('submit', async event => {
     event.preventDefault();

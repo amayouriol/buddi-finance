@@ -2254,6 +2254,13 @@ function applyUserCategories(rows) {
   refreshExpenseCategoryOptions();
 }
 
+// A saved record keeps its category in the form even when that name is no longer on the list.
+function setExpenseCategory(name) {
+  const select = document.getElementById('category');
+  if (name && ![...select.options].some(option => option.value === name)) select.add(new Option(name, name));
+  select.value = name || select.value;
+}
+
 function refreshExpenseCategoryOptions() {
   const select = document.getElementById('category');
   if (!select) return;
@@ -3153,7 +3160,7 @@ function openTransactionEdit(transactionId) {
     document.getElementById('group-name').value = isDirectGroup(group) ? '' : group?.name || tx.groupName;
     document.getElementById('group-name').readOnly = true;
     document.getElementById('friends').value = tx.friends.join(', ');
-    document.getElementById('category').value = tx.category;
+    setExpenseCategory(tx.category);
     document.getElementById('my-share').value = Number(tx.mine).toFixed(2);
     document.getElementById('shared-payer').value = tx.payerMemberId ? 'someone-else' : 'you';
     document.getElementById('payer-name').value = tx.payerName === 'You' ? '' : tx.payerName;
@@ -3190,8 +3197,8 @@ function openTransactionEdit(transactionId) {
       '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
     ).join('');
     document.getElementById('account').value = tx.accountId;
-    if (tx.kind === 'personal_expense') document.getElementById('category').value = tx.category;
-    if (tx.kind === 'expense_refund') document.getElementById('category').value = tx.category;
+    if (tx.kind === 'personal_expense') setExpenseCategory(tx.category);
+    if (tx.kind === 'expense_refund') setExpenseCategory(tx.category);
     if (tx.kind === 'income') refreshIncomeCategoryOptions(tx.category);
     if (tx.kind === 'balance_adjustment') {
       document.getElementById('adjustment-direction').value = tx.adjustmentDirection;

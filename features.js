@@ -1989,6 +1989,7 @@
   let removingCategory = null;
   function renderCategorySettings() {
     const panel = document.getElementById('settings-categories-panel'), box = document.getElementById('settings-categories');
+    newCategoryLinks.forEach(update => update());
     panel.classList.toggle('hidden', !state.categoriesEditable);
     if (!state.categoriesEditable || box.contains(document.activeElement)) return;
     const section = (kind, title) => {
@@ -2056,6 +2057,38 @@
       await afterCategoryChange(name + ' removed. Its records are now in ' + target + '.');
     }
   });
+  /* ---------- A new category from the form where it is chosen ---------- */
+  const newCategoryLinks = [];
+  function attachNewCategory(selectId, kindOf, choose) {
+    const select = document.getElementById(selectId), label = select.closest('label');
+    const link = document.createElement('button'), row = document.createElement('div');
+    link.type = 'button'; link.className = 'text-link category-new-link'; link.textContent = '+ New category';
+    row.className = 'category-new hidden';
+    row.innerHTML = '<input type="text" maxlength="60" placeholder="Name of the new category" aria-label="New category name" autocomplete="off" /><button class="secondary-button" type="button">Add</button>';
+    label.append(link, row);
+    const input = row.querySelector('input'), add = row.querySelector('button');
+    link.addEventListener('click', () => { row.classList.toggle('hidden'); if (!row.classList.contains('hidden')) input.focus(); });
+    const save = async () => {
+      const name = input.value.trim(), kind = kindOf();
+      if (!name) return;
+      let chosen = categoryNames(kind).find(known => known.toLowerCase() === name.toLowerCase());
+      if (!chosen) {
+        const result = await db.from('user_categories').insert({ kind, name, position:state.userCategories.filter(item => item.kind === kind).length }).select().single();
+        if (result.error) { showToast('Could not add it: ' + result.error.message); return; }
+        applyUserCategories(state.userCategories.concat(result.data));
+        chosen = name;
+        renderSettings();
+      }
+      input.value = ''; row.classList.add('hidden');
+      choose(chosen);
+    };
+    add.addEventListener('click', save);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
+    newCategoryLinks.push(() => { link.classList.toggle('hidden', !state.categoriesEditable); if (!state.categoriesEditable) row.classList.add('hidden'); });
+  }
+  attachNewCategory('category', () => 'expense', name => { syncCategoryOptions(); document.getElementById('category').value = name; });
+  attachNewCategory('income-category', () => 'income', name => refreshIncomeCategoryOptions(name));
+  attachNewCategory('budget-category', () => document.getElementById('budget-kind').value, name => { refreshBudgetCategoryOptions(name); syncBudgetForm(); });
   document.getElementById('settings-name-form').addEventListener('submit', async event => {
     event.preventDefault();
     const name = document.getElementById('settings-name').value.trim();

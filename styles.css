@@ -1028,3 +1028,6 @@ button.dash-bar:hover{background:#F1F3F5}.dash-bar.is-on{background:#F4FBD0}.das
 .category-row select{height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 8px;font-size:13px}
 .category-add{display:flex;gap:8px;padding-top:10px;border-top:1px solid #EDEFF2}
 .category-add input{flex:1;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}
+.category-new-link{margin-top:6px;font-size:12px}
+.category-new{display:flex;gap:8px;margin-top:6px}
+.category-new input{flex:1;min-width:0;height:38px;border:1px solid #DDE1E6;border-radius:10px;padding:0 10px;font-size:13px}

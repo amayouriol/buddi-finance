@@ -184,9 +184,9 @@ const EXPENSE_TYPES = {
 
 // The type of a movement when only its category is known.
 const CATEGORY_TYPES = {
-  'groceries':'groceries', 'eating out':'restaurant', 'transport':'bus', 'house':'home', 'fun':'party', 'life style':'beauty', 'utilities':'bills', 'other expense':'other', 'other':'other', 'uncategorized':'other',
-  'gifts':'gift', 'travel':'travel', 'vet':'pets', 'clothing':'clothes', 'car':'car', 'medical':'health', 'education':'studies', 'mobile':'phone', 'career':'work', 'banco':'bank',
-  'salary':'work', 'freelance':'tech', 'interest':'investment', 'other income':'money', 'purchase refund':'refund'
+  'groceries':'groceries', 'eating out':'restaurant', 'transport':'bus', 'house':'home', 'fun':'party', 'life style':'beauty', 'utilities':'bills', 'electronics':'tech', 'other expense':'other', 'other':'other', 'uncategorized':'other',
+  'gifts':'gift', 'travel':'travel', 'vet':'pets', 'clothing':'clothes', 'car':'car', 'medical':'health', 'education':'studies', 'mobile':'phone', 'career':'work', 'banco':'bank', 'bank fees':'bank',
+  'salary':'work', 'freelance':'tech', 'interest':'investment', 'interest gain':'investment', 'other income':'money', 'reimbursement':'refund', 'purchase refund':'refund'
 };
 
 // Words and well-known names, most specific first: [type, words, only in these categories, unless the text has this].
@@ -264,9 +264,9 @@ const NAME_RULES = [
 ];
 // A specific category already says what the thing is: "vet medicine" stays with the vet. Only these details may refine it.
 const CATEGORY_DETAILS = {
-  'vet':[], 'gifts':['flowers', 'donation'], 'salary':[], 'banco':['refund', 'investment'], 'mobile':[], 'career':[], 'education':['books'], 'clothing':['shoes'],
+  'vet':[], 'gifts':['flowers', 'donation'], 'salary':[], 'banco':['refund', 'investment'], 'bank fees':['refund', 'investment'], 'mobile':[], 'career':[], 'education':['books'], 'clothing':['shoes'],
   'medical':['pharmacy', 'glasses'], 'car':['fuel', 'parking'], 'travel':['hotel', 'beach', 'taxi', 'bus', 'train', 'fuel'],
-  'balance adjustment':[], 'purchase refund':[], 'other income':['refund', 'investment', 'gift'], 'interest':[], 'freelance':[]
+  'balance adjustment':[], 'purchase refund':[], 'other income':['refund', 'investment', 'gift'], 'interest':[], 'interest gain':[], 'reimbursement':[], 'freelance':[]
 };
 const KIND_ICONS = { transfer:'arrow-left-right', settlement_received:'paid-me', settlement_paid:'pay-back', balance_adjustment:'scale', shared_balance_adjustment:'scale' };
 

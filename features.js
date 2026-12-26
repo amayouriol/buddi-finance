@@ -979,7 +979,8 @@
     'House':['house','rent','casa','alquiler','renta'],
     'Fun':['fun','diversion','entretenimiento'],
     'Life style':['life style','lifestyle'],
-    'Utilities':['utilities','servicios']
+    'Utilities':['utilities','servicios'],
+    'Electronics':['electronics','electronica','electronicos','tech']
   };
   // One word can cover several names. A ride is rarely saved as "taxi", so these also look at descriptions.
   const spokenThings = {

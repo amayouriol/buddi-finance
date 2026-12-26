@@ -7,7 +7,7 @@ const categories = [
   { name: 'Groceries', color: '#D4F038' }, { name: 'Eating Out', color: '#121417' },
   { name: 'Transport', color: '#64748B' }, { name: 'House', color: '#AEB6C1' },
   { name: 'Fun', color: '#3E4654' }, { name: 'Life style', color: '#D5DAE0' },
-  { name: 'Utilities', color: '#8A94A3' }, { name: 'Other expense', color: '#E6E9ED' }
+  { name: 'Utilities', color: '#8A94A3' }, { name: 'Electronics', color: '#B8C0CC' }, { name: 'Other expense', color: '#E6E9ED' }
 ];
 let xlsxLoadPromise = null;
 let historyPreviewContext = null;
@@ -2236,7 +2236,7 @@ const budgetForMonth = (budget, month) => { const special = budget.month_amounts
 const yearlyBudget = budget => roundCents(MONTH_NAMES.reduce((sum, name, index) => sum + budgetForMonth(budget, index + 1), 0));
 // A budget with no usual amount only covers specific payments, so it never counts as everyday money.
 const isEverydayBudget = budget => Number(budget.monthly_limit) > 0;
-const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Interest', 'Other income'];
+const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Interest gain', 'Reimbursement', 'Other income'];
 const budgetKind = budget => budget.kind === 'income' ? 'income' : 'expense';
 // A year uses its own budget, or the latest one made before it. Making the one for next year leaves this year as it is.
 const thisYear = () => new Date().getFullYear();

@@ -105,6 +105,14 @@ document.addEventListener('DOMContentLoaded', () => {
     recorder.start(); button.textContent = 'Stop'; status.textContent = 'Listening… 0:00 of ' + clock(MAX_SECONDS);
     bill.timer = setInterval(() => { bill.seconds += 1; status.textContent = 'Listening… ' + clock(bill.seconds) + ' of ' + clock(MAX_SECONDS); if (bill.seconds >= MAX_SECONDS) stopRecording(true); }, 1000);
   });
+  // Another app in front (an iPhone pauses the recorder): keep what was heard, and never stay stuck on "Listening".
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { if (bill.recorder?.state === 'recording') stopRecording(true); return; }
+    if (bill.recorder && bill.recorder.state !== 'recording') {
+      const recorder = bill.recorder;
+      setTimeout(() => { if (bill.recorder === recorder) { clearInterval(bill.timer); bill.stream?.getTracks().forEach(track => track.stop()); bill.recorder = bill.stream = null; byId('bill-record').textContent = 'Say it'; byId('bill-record-status').textContent = 'The recording was interrupted. Tap to record again.'; } }, 1500);
+    }
+  });
   // "Jhon" and "John" are the same person when only one in Buddi sounds like that.
   function knownName(heard) {
     const people = state.members.map(member => ({ name:member.display_name.trim() })), exact = people.find(person => same(person.name, heard));

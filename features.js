@@ -58,7 +58,7 @@
       return '<div class="hb"><div class="hb-top"><b>' + title + '</b><span>' + amount(spent) + ' of ' + amount(limit) + ' · ' + Math.round(share) + '%</span></div><div class="hb-track" role="progressbar" aria-label="' + title + ' budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, Math.round(share)) + '"><span class="' + tone.trim() + '" style="width:' + Math.min(100, Math.max(share > 0 ? 1.5 : 0, share)) + '%"></span></div><small>' + note + '</small></div>'; };
     const monthLeft = info.limit - info.spentMonth, yearLeft = yearLimit - yearSpent;
     const switcher = currencies.length > 1 ? '<div class="daily-switch" role="group" aria-label="Budget currency">' + currencies.map(code => '<button type="button" data-daily-currency="' + esc(code) + '" class="' + (code === currency ? 'active' : '') + '" aria-pressed="' + (code === currency) + '">' + esc(code) + '</button>').join('') + '</div>' : '';
-    return '<section class="panel home-budget"><div class="panel-heading"><div><h2>Budget</h2><p>Your share, only the categories with a budget.</p></div><div class="home-budget-side">' + switcher + '<button type="button" class="subtle-button" data-view="budgets">See budgets <span>→</span></button></div></div>' +
+    return '<section class="panel home-budget"><div class="panel-heading"><div><h2>Budget</h2></div><div class="home-budget-side">' + switcher + '<button type="button" class="subtle-button subtle-arrow" data-view="budgets" aria-label="See budgets" title="See budgets"><span aria-hidden="true">→</span></button></div></div>' +
       bar(new Date().toLocaleDateString('en-US', { month:'long' }), info.spentMonth, info.limit, monthLeft >= 0 ? amount(monthLeft) + ' left' + (info.leftToday > 0.004 ? ' · about ' + amount(info.leftToday) + ' still free today' : '') : 'Over by ' + amount(-monthLeft)) +
       bar(String(year), yearSpent, yearLimit, yearLeft >= 0 ? amount(yearLeft) + ' left in the year' : 'Over by ' + amount(-yearLeft)) + '</section>';
   }
@@ -232,20 +232,23 @@
     if (board.unit === 'year') { renderYearBoard(root); hiddenNotice(root); return; }
     const currency = board.currency;
     const monthRows = state.transactions.filter(tx => inBoard(tx) && txDay(tx).slice(0, 7) === board.month);
-    const byDay = new Map();
+    const byDay = new Map(), expected = new Map(), projected = projectionsFor(board.month).filter(inBoard);
     for (const tx of monthRows) { const day = txDay(tx); if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push(tx); }
+    for (const item of projected) { if (!expected.has(item.date)) expected.set(item.date, []); expected.get(item.date).push(item); }
     const totals = dayTotals(monthRows);
     const others = monthRows.filter(tx => tx.kind !== 'income' && personalSpend(tx) === 0).length;
-    document.getElementById('daily-totals').innerHTML = totalsMarkup(totals, others, currency);
+    const expectedSum = new Map();
+    for (const item of projected) expectedSum.set(item.currency, (expectedSum.get(item.currency) || 0) + item.amount);
+    document.getElementById('daily-totals').innerHTML = totalsMarkup(totals, others, currency) + (projected.length ? '<p class="proj-note" role="note"><b>' + projected.length + ' expected</b> from what repeats: about ' + [...expectedSum].map(([code, amount]) => money(amount, code)).join(' + ') + '. They are not saved and not counted until you tap Add.</p>' : '');
 
     const today = localIso();
-    const days = [...byDay.keys()].sort().reverse();
+    const days = [...new Set([...byDay.keys(), ...expected.keys()])].sort().reverse();
     const dayBlock = day => {
-      const rows = byDay.get(day) || [];
+      const rows = byDay.get(day) || [], coming = expected.get(day) || [];
       const date = new Date(day + 'T12:00:00');
       const t = dayTotals(rows);
-      return '<section class="db-day"><header class="db-day-head"><span class="db-date"><b>' + date.getDate() + '</b><span>' + date.toLocaleDateString('en-US', { weekday:'long' }) + (day === today ? ' · Today' : '') + '<small>' + date.toLocaleDateString('en-US', { month:'short', year:'numeric' }) + '</small></span></span><span class="db-day-totals">' + (t.income || t.expense ? dayNet(t.income - t.expense, currency) : '<span class="db-zero">No income or spending</span>') + '</span></header>' +
-        (rows.length ? '<div class="transaction-list">' + rows.map(rowMarkup).join('') + '</div>' : '<div class="empty-state">Nothing recorded on this day.</div>') + '</section>';
+      return '<section class="db-day"><header class="db-day-head"><span class="db-date"><b>' + date.getDate() + '</b><span>' + date.toLocaleDateString('en-US', { weekday:'long' }) + (day === today ? ' · Today' : '') + '<small>' + date.toLocaleDateString('en-US', { month:'short', year:'numeric' }) + '</small></span></span><span class="db-day-totals">' + (t.income || t.expense ? dayNet(t.income - t.expense, currency) : '<span class="db-zero">' + (coming.length ? 'Expected, not saved' : 'No income or spending') + '</span>') + '</span></header>' +
+        (rows.length || coming.length ? '<div class="transaction-list">' + rows.map(tx => rowMarkup(tx, true)).join('') + coming.map(projectedRowMarkup).join('') + '</div>' : '<div class="empty-state">Nothing recorded on this day.</div>') + '</section>';
     };
 
     let body;
@@ -263,7 +266,7 @@
         const count = (byDay.get(key) || []).length;
         const tops = topSpending(byDay.get(key) || []), earned = topSpending(byDay.get(key) || [], true);
         const biggest = Math.max(0, ...tops.map(item => item[1]), ...earned.map(item => item[1])), bar = (name, value, tone) => '<span class="db-top ' + tone + '">' + icon(categoryIcon(name)) + '<i><b style="width:' + Math.max(8, value / biggest * 100).toFixed(0) + '%"></b></i></span>';
-        cells.push('<button type="button" class="db-cell' + (key === today ? ' is-today' : '') + (t.income || t.expense ? '' : ' is-quiet') + (key === board.selectedDay ? ' is-selected' : '') + (count ? ' has-items' : '') + '" data-daily-day="' + key + '" aria-label="' + esc(new Date(key + 'T12:00:00').toDateString()) + ', ' + count + ' transactions' + esc(cellWords(t, tops, currency)) + '"><span class="db-num">' + d + '</span>' + (t.income || t.expense ? cellNet(t.income - t.expense, currency) : count ? '<span class="db-dot">•</span>' : '') +
+        cells.push('<button type="button" class="db-cell' + (key === today ? ' is-today' : '') + (t.income || t.expense ? '' : ' is-quiet') + (key === board.selectedDay ? ' is-selected' : '') + (count ? ' has-items' : '') + '" data-daily-day="' + key + '" aria-label="' + esc(new Date(key + 'T12:00:00').toDateString()) + ', ' + count + ' transactions' + esc(cellWords(t, tops, currency)) + '"><span class="db-num">' + d + '</span>' + (t.income || t.expense ? cellNet(t.income - t.expense, currency) : count ? '<span class="db-dot">•</span>' : expected.has(key) ? '<span class="db-dot db-expected" title="Expected payment">◦</span>' : '') +
           (tops.length || earned.length ? '<span class="db-tops">' + earned.map(([name, value]) => bar(name, value, 'is-earned')).join('') + tops.map(([name, value]) => bar(name, value, 'is-spent')).join('') + '</span>' : '') + '</button>');
       }
       body = '<div class="panel db-calendar-panel"><div class="db-weekdays">' + ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(w => '<span>' + w + '</span>').join('') + '</div><div class="db-grid">' + cells.join('') + '</div></div><div class="panel db-list">' + dayBlock(board.selectedDay) + '</div>';
@@ -933,7 +936,7 @@
     // Home shows the three that cost the most. Everything else opens in the window.
     const worth = item => convert ? convert(item.amount, item.currency) || 0 : item.amount, top = [...active].sort((a, b) => worth(b) - worth(a)).slice(0, 5);
     document.getElementById('subscriptions-top').innerHTML = top.length ? top.map(item => '<li>' + iconTile(item.tx, 'transaction-icon') + '<span>' + esc(item.title) + '</span><b>' + money(item.amount, item.currency) + '</b></li>').join('') : '<li class="sub-none">Nothing paid lately.</li>';
-    document.getElementById('subscriptions-top').insertAdjacentHTML('beforeend', active.length > top.length ? '<li class="sub-rest">+ ' + (active.length - top.length) + ' more · open See all</li>' : '');
+    document.getElementById('subscriptions-top').insertAdjacentHTML('beforeend', active.length > top.length ? '<li class="sub-rest">+ ' + (active.length - top.length) + ' more · tap → to see them</li>' : '');
     document.getElementById('subscriptions-more').classList.toggle('hidden', !live.length && !ended.length);
     document.getElementById('subscriptions-list').innerHTML = (live.length ? '<ul class="sub-list">' + live.map(line).join('') + '</ul>' : '') +
       (ended.length && endedOpen ? '<h3 class="sub-ended">No longer paid</h3><ul class="sub-list">' + ended.map(line).join('') + '</ul>' : '') +
@@ -962,6 +965,50 @@
       return;
     } else return;
     renderSubscriptions();
+  });
+
+  /* ---------- Expected payments: what repeats, shown ahead of time, never saved until the person accepts ---------- */
+  // Rent every 1st, a streaming plan every 14th: the next ones appear as faded "expected" rows in later months. They are not in any balance or total.
+  const projectionsOn = () => state.prefs.projectRecurring !== false;
+  const lastDayOf = (month, day) => { const [year, number] = month.split('-').map(Number); return month + '-' + String(Math.min(day, new Date(year, number, 0).getDate())).padStart(2, '0'); };
+  function projectionsFor(period) {
+    if (!projectionsOn() || !period) return [];
+    const today = localIso(), limit = monthShift(today.slice(0, 7), 12), skipped = new Set(state.prefs.skippedProjections || []), hiddenSubs = new Set(state.prefs.notSubscriptions || []);
+    const months = period.length === 4 ? Array.from({ length:12 }, (_, index) => period + '-' + String(index + 1).padStart(2, '0')) : [period];
+    const found = findSubscriptions(state.transactions).filter(item => item.status === 'active' && item.tx.kind === 'personal_expense' && item.tx.accountId && !hiddenSubs.has(item.key));
+    const rows = [];
+    for (const item of found) {
+      const day = Number(item.last.slice(8, 10));
+      for (const month of months) {
+        if (month > limit) continue;
+        const date = lastDayOf(month, day), id = 'proj|' + item.key + '|' + date;
+        if (date <= today || date <= item.last || skipped.has(id)) continue;
+        // Paid early, or already entered for that month: nothing to expect.
+        if (state.transactions.some(tx => tx.status !== 'draft' && tx.currency === item.currency && txDay(tx).slice(0, 7) === month && subscriptionName(tx.title) + '|' + tx.currency === item.key)) continue;
+        rows.push({ id, kind:'projected', title:item.title, amount:item.amount, currency:item.currency, accountId:item.tx.accountId, account:item.tx.account, category:item.tx.category, date, status:'projected' });
+      }
+    }
+    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  }
+  function projectedRowMarkup(item) {
+    return '<div class="transaction-row is-projected" data-projected="' + esc(item.id) + '"><span class="transaction-icon" aria-hidden="true">' + icon(transactionIcon({ kind:'personal_expense', title:item.title, category:item.category })) + '</span><div class="transaction-info"><strong>' + esc(item.title) + '<span class="shared-tag proj-tag">EXPECTED</span></strong><small>' + esc(item.category || 'Expense') + (item.account ? ' · ' + esc(item.account) : '') + '</small></div><div class="transaction-meta"><strong>−' + money(item.amount, item.currency) + '</strong><span class="proj-actions"><button type="button" class="proj-accept" data-proj-accept="' + esc(item.id) + '">Add</button><button type="button" class="proj-skip" data-proj-skip="' + esc(item.id) + '" aria-label="Skip ' + esc(item.title) + ' this time">Skip</button></span></div></div>';
+  }
+  let projectionBusy = false;
+  document.addEventListener('click', async event => {
+    const accept = event.target.closest('[data-proj-accept]'), skip = event.target.closest('[data-proj-skip]');
+    if (!accept && !skip) return;
+    const id = (accept || skip).dataset.projAccept || (accept || skip).dataset.projSkip;
+    if (skip) { savePreferences({ skippedProjections:[...new Set([...(state.prefs.skippedProjections || []), id])].slice(-400) }); renderDailyBoard(); return; }
+    const item = projectionsFor(id.split('|').pop().slice(0, 7)).find(row => row.id === id);
+    if (!item || projectionBusy) return;
+    projectionBusy = true; accept.disabled = true;
+    try {
+      const saved = await db.from('transactions').insert({ type:'personal_expense', status:'posted', description:item.title, occurred_at:item.date + 'T12:00:00', amount:item.amount, currency:item.currency, account_id:item.accountId, category:item.category || 'Other expense', capture_source:'manual', confirmed_at:new Date().toISOString() }).select('id').single();
+      if (saved.error) throw saved.error;
+      await loadWorkspaceData(); renderAll();
+      showToast(item.title + ' added to ' + item.account + '.');
+    } catch (error) { showToast(error.message || 'Could not add this one. Try again.'); accept.disabled = false; }
+    finally { projectionBusy = false; }
   });
 
   /* ---------- Buddy Chat: answers about your own ledger ---------- */
@@ -1972,6 +2019,7 @@
     byId('settings-email').textContent = state.user.email || '';
     if (document.activeElement !== byId('settings-name')) byId('settings-name').value = state.ownerName || '';
     byId('settings-main-currency').value = state.mainCurrency;
+    byId('settings-projections').checked = state.prefs.projectRecurring !== false;
     document.querySelectorAll('[name="settings-multi"]').forEach(input => { input.checked = input.value === (converting() ? 'convert' : 'separate'); });
     byId('settings-convert-label').textContent = 'Show one total in ' + state.mainCurrency;
     if (document.activeElement !== byId('settings-rate')) byId('settings-rate').value = own ? state.prefs.rate : '';
@@ -2084,6 +2132,7 @@
     };
     add.addEventListener('click', save);
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
+    (window.buddiNewCategory ||= {})[selectId] = async name => { input.value = name; await save(); };
     newCategoryLinks.push(() => { link.classList.toggle('hidden', !state.categoriesEditable); if (!state.categoriesEditable) row.classList.add('hidden'); });
   }
   attachNewCategory('category', () => 'expense', name => { syncCategoryOptions(); document.getElementById('category').value = name; });
@@ -2111,6 +2160,7 @@
     renderAll();
     showToast('Main currency is now ' + currency + '. Your records did not change.');
   });
+  document.getElementById('settings-projections').addEventListener('change', event => { savePreferences({ projectRecurring:event.target.checked }); renderDailyBoard(); });
   document.querySelectorAll('[name="settings-multi"]').forEach(input => input.addEventListener('change', () => { savePreferences({ multi:input.value, spendCurrency:null, trendCurrency:null, boardCurrency:null }); renderAll(); }));
   document.getElementById('settings-rate').addEventListener('change', event => {
     const rate = Number(event.target.value);

@@ -33,7 +33,10 @@ const DIRECT_LABEL = 'Individual';
 const isDirectGroup = group => Boolean(group?.is_direct);
 const memberFor = id => state.members.find(member => member.id === id);
 const splitCents = (amount, count) => { const cents = Math.max(0, Math.round(Number(amount) * 100)); const base = Math.floor(cents / count); const rem = cents % count; return Array.from({ length:count }, (_, i) => (base + (i < rem ? 1 : 0)) / 100); };
-const participantNames = () => { const seen = new Set(); return document.getElementById('friends').value.split(',').map(v => v.trim()).filter(v => { const k = v.toLowerCase(); if (!v || seen.has(k)) return false; seen.add(k); return true; }); };
+// "Me", "yo", "myself"… are always the person using Buddi, who is already in every split. They are never a second person.
+const SELF_WORDS = new Set(['me', 'myself', 'i', 'my', 'mine', 'you', 'yourself', 'yo', 'mi', 'conmigo', 'yo mismo', 'yo misma', 'moi', 'self', 'owner', 'user']);
+const isSelfName = name => SELF_WORDS.has(String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim());
+const participantNames = () => { const seen = new Set(); return document.getElementById('friends').value.split(',').map(v => v.trim()).filter(v => { const k = v.toLowerCase(); if (!v || isSelfName(v) || seen.has(k)) return false; seen.add(k); return true; }); };
 
 function setBusy(button, busy, label) { button.disabled = busy; if (label) button.innerHTML = busy ? 'Please wait…' : label; }
 function showAuthError(message) { const box = document.getElementById('auth-error'); box.textContent = message; box.classList.remove('hidden'); }
@@ -867,7 +870,53 @@ function renderGroupDetail() {
     || '<div class="empty-state">Nobody else yet. Tap the + under the group name to add people.</div>';
   document.getElementById('group-detail-count').textContent = activity.length + ' ' + (activity.length === 1 ? 'record' : 'records') + ': expenses, payments and adjustments in this group.';
   document.getElementById('group-detail-activity').innerHTML = activity.length ? activity.map(rowMarkup).join('') : '<div class="empty-state">No activity in this group yet.</div>';
+  document.getElementById('group-detail-chart').innerHTML = groupChartMarkup(group);
 }
+
+// Spending together over time, one bar per month (Splitwise shows the same idea). Tap a bar to see who paid in that month.
+state.groupChart = { range:6, mine:false, currency:'', pick:'' };
+const monthShort = key => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleString('en-US', { month:'short' });
+const nextMonth = key => { const date = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 1); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'); };
+function groupChartMarkup(group) {
+  const config = state.groupChart, rows = state.transactions.filter(tx => tx.groupId === group.id && tx.kind === 'shared' && tx.status !== 'draft');
+  if (!rows.length) return '<div class="empty-state">Nothing shared yet. Once you add expenses, each month shows up here.</div>';
+  const counts = new Map();
+  for (const tx of rows) counts.set(tx.currency, (counts.get(tx.currency) || 0) + 1);
+  const currencies = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
+  const currency = currencies.includes(config.currency) ? config.currency : currencies[0];
+  const own = rows.filter(tx => tx.currency === currency), value = tx => config.mine ? tx.mine : tx.amount;
+  const today = localToday().slice(0, 7), first = own.reduce((low, tx) => tx.date.slice(0, 7) < low ? tx.date.slice(0, 7) : low, today), lastTx = own.reduce((high, tx) => tx.date.slice(0, 7) > high ? tx.date.slice(0, 7) : high, today);
+  // A fixed window ends this month, so empty months show as empty bars; "All" starts at the first expense.
+  const months = [];
+  for (let key = first; key <= lastTx && months.length < 240; key = nextMonth(key)) months.push(key);
+  while (config.range && months.length < config.range) { const before = new Date(Number(months[0].slice(0, 4)), Number(months[0].slice(5, 7)) - 2, 1); months.unshift(before.getFullYear() + '-' + String(before.getMonth() + 1).padStart(2, '0')); }
+  const shown = months.slice(config.range ? -config.range : 0);
+  const totals = new Map(shown.map(key => [key, 0])), counted = new Map(shown.map(key => [key, 0]));
+  for (const tx of own) { const key = tx.date.slice(0, 7); if (totals.has(key)) { totals.set(key, totals.get(key) + value(tx)); counted.set(key, counted.get(key) + 1); } }
+  const biggest = Math.max(...totals.values(), 0.01), withData = shown.filter(key => counted.get(key));
+  const pick = totals.has(config.pick) ? config.pick : withData.at(-1) || shown.at(-1);
+  const sum = [...totals.values()].reduce((a, b) => a + b, 0), average = sum / Math.max(1, shown.filter(key => key <= today).length);
+  const bars = shown.map((key, index) => {
+    const amount = totals.get(key), year = key.slice(0, 4), label = monthShort(key) + (index === 0 || key.slice(5) === '01' ? ' ’' + year.slice(2) : '');
+    return '<button type="button" class="gc-col' + (key === pick ? ' is-picked' : '') + '" data-gchart-month="' + key + '" aria-pressed="' + (key === pick) + '" aria-label="' + monthShort(key) + ' ' + year + ': ' + esc(money(amount, currency)) + '"><span class="gc-bar"><i style="height:' + (amount ? Math.max(4, Math.round(amount / biggest * 100)) : 0) + '%"></i></span><small>' + esc(label) + '</small></button>';
+  }).join('');
+  const inMonth = own.filter(tx => tx.date.slice(0, 7) === pick), paid = new Map();
+  for (const tx of inMonth) paid.set(tx.payerName, (paid.get(tx.payerName) || 0) + tx.amount);
+  const paidRows = [...paid.entries()].sort((a, b) => b[1] - a[1]), paidMax = Math.max(...paid.values(), 0.01);
+  const choice = (name, attribute, on, label) => '<button type="button" ' + attribute + ' aria-pressed="' + on + '" class="' + (on ? 'active' : '') + '">' + label + '</button>';
+  return '<div class="gc-controls"><div class="gc-seg" role="group" aria-label="Period">' + [[6, '6 months'], [12, '12 months'], [0, 'All']].map(([range, label]) => choice(range, 'data-gchart-range="' + range + '"', config.range === range, label)).join('') + '</div>'
+    + '<div class="gc-seg" role="group" aria-label="What to add up">' + choice('total', 'data-gchart-mine="0"', !config.mine, 'Group total') + choice('mine', 'data-gchart-mine="1"', config.mine, 'My share') + '</div>'
+    + (currencies.length > 1 ? '<div class="gc-seg" role="group" aria-label="Currency">' + currencies.map(code => choice(code, 'data-gchart-currency="' + esc(code) + '"', code === currency, esc(code))).join('') + '</div>' : '') + '</div>'
+    + '<div class="gc-summary"><div><span>' + (config.range ? 'Last ' + config.range + ' months' : 'All time') + '</span><strong>' + money(sum, currency) + '</strong></div><div><span>Monthly average</span><strong>' + money(average, currency) + '</strong></div></div>'
+    + '<div class="gc-chart" role="group" aria-label="Spending together by month">' + bars + '</div>'
+    + (pick ? '<div class="gc-month"><strong>' + monthShort(pick) + ' ' + pick.slice(0, 4) + ' · ' + money(totals.get(pick) || 0, currency) + '</strong><small>' + (counted.get(pick) || 0) + ' ' + (counted.get(pick) === 1 ? 'expense' : 'expenses') + (config.mine ? ' · your share' : ' · whole group') + '</small>'
+      + paidRows.map(([name, amount]) => '<div class="gc-paid"><span>' + esc(name === 'You' ? 'You paid' : name + ' paid') + '</span><span class="gc-paid-bar"><i style="width:' + Math.max(3, Math.round(amount / paidMax * 100)) + '%"></i></span><b>' + money(amount, currency) + '</b></div>').join('') + '</div>' : '');
+}
+document.getElementById('group-detail-chart').addEventListener('click', event => {
+  const config = state.groupChart, range = event.target.closest('[data-gchart-range]'), mine = event.target.closest('[data-gchart-mine]'), code = event.target.closest('[data-gchart-currency]'), month = event.target.closest('[data-gchart-month]');
+  if (range) config.range = Number(range.dataset.gchartRange); else if (mine) config.mine = mine.dataset.gchartMine === '1'; else if (code) config.currency = code.dataset.gchartCurrency; else if (month) config.pick = month.dataset.gchartMonth; else return;
+  renderGroupDetail();
+});
 
 function renderGroups() {
   const list = document.getElementById('group-list');
@@ -879,31 +928,35 @@ function renderGroups() {
     '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><button type="button" class="group-icon icon-edit" data-icon-group="' + esc(group.id) + '" title="Change icon" aria-label="Change the icon of ' + esc(group.name) + '">' + icon(groupIconOf(group)) + '</button><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + groupNetLabel(group.id) + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
   ).join('') + '</div>';
 }
-function rowMarkup(tx) {
+// grouped: the row sits under its day's heading, so the date is not repeated in it. Lists without a heading keep the date.
+function rowMarkup(tx, grouped) {
   const shared = tx.kind === 'shared';
   const settlement = tx.kind === 'settlement_received' || tx.kind === 'settlement_paid';
   const transfer = tx.kind === 'transfer';
   const adjustment = tx.kind === 'balance_adjustment' || tx.kind === 'shared_balance_adjustment';
+  const when = grouped === true ? '' : ' · ' + dateLabel(tx.date);
+  const inGroup = tx.groupName && tx.groupName !== DIRECT_LABEL ? tx.groupName : '';
+  const parts = list => list.filter(Boolean).join(' · ');
   const detail = tx.status === 'draft'
-    ? 'Needs your share and split · ' + esc(tx.groupName || 'Imported shared balance') + ' · ' + dateLabel(tx.date)
+    ? parts(['Needs your share and split', esc(tx.groupName || 'Imported shared balance')]) + when
     : tx.kind === 'shared_receivable'
-    ? esc(tx.groupName || 'Imported shared balance') + ' · ' + esc(tx.account || 'Personal account') + ' · ' + dateLabel(tx.date)
+    ? parts([esc(tx.groupName || 'Imported shared balance'), esc(tx.account || 'Personal account')]) + when
     : tx.kind === 'shared_balance_adjustment'
-    ? esc(tx.groupName || 'Imported shared balance') + ' · ' + dateLabel(tx.date) + (tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '')
+    ? esc(tx.groupName || 'Imported shared balance') + when + (tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '')
     : settlement
-    ? esc(tx.groupName || 'Shared') + ' · ' + esc(tx.account || 'Personal account') + ' · ' + dateLabel(tx.date)
+    ? parts([esc(tx.groupName || 'Shared'), esc(tx.account || 'Personal account')]) + when
     : transfer
-    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + (tx.currency !== tx.destinationCurrency ? ' · received ' + money(tx.destinationAmount, tx.destinationCurrency) + ' at ' + exchangeRate(tx.amount, tx.currency, tx.destinationAmount).toFixed(3) : '') + ' · ' + dateLabel(tx.date)
+    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + (tx.currency !== tx.destinationCurrency ? ' · received ' + money(tx.destinationAmount, tx.destinationCurrency) + ' at ' + exchangeRate(tx.amount, tx.currency, tx.destinationAmount).toFixed(3) : '') + when
     : shared
-    ? 'Total ' + money(tx.amount, tx.currency) + ' · ' + esc(tx.groupName || 'Shared') + ' · ' + esc(tx.account ? 'from ' + tx.account : 'no personal account movement') + ' · paid by ' + esc(tx.payerName) + ' · ' + dateLabel(tx.date)
-    : esc(tx.account || 'Personal') + ' · ' + dateLabel(tx.date);
+    ? parts([esc(tx.account), esc(inGroup), esc(tx.payerMemberId ? tx.payerName + ' paid' : 'You paid')]) + when
+    : parts([esc(tx.account || 'Personal')]) + when;
   const incoming = tx.kind === 'settlement_received';
   const positive = incoming || tx.kind === 'income' || tx.kind === 'expense_refund' || (adjustment && tx.adjustmentDirection === 'increase');
   const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? dollarMark(tx) || 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Expense';
   const sign = transfer || tx.status === 'draft' ? '' : positive ? '+' : '−';
   const title = esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
   const editable = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'settlement_received', 'settlement_paid', 'shared_receivable', 'expense_refund'].includes(tx.kind);
-  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + esc(settlement || transfer ? label : tx.category || label) + ' · ' + detail + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + label + '</small>' + '</div></div>';
+  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + [esc(settlement || transfer ? label : tx.category || label), detail].filter(Boolean).join(' · ') + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + label + '</small>' + '</div></div>';
 }
 
 function clearReceiptSelection() {
@@ -1066,7 +1119,7 @@ function resultsMarkup(rows) {
   return rows.map(tx => {
     const heading = tx.date === day ? '' : '<h3 class="tx-result-day">' + new Date(tx.date + 'T12:00:00').toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' }) + '</h3>';
     day = tx.date;
-    return heading + rowMarkup(tx);
+    return heading + rowMarkup(tx, true);
   }).join('');
 }
 function renderTransactions() {
@@ -4218,6 +4271,8 @@ function setAiState(stateName, message) {
 
 function releaseMicrophone() {
   clearInterval(voiceCapture.timer);
+  clearTimeout(voiceCapture.stopGuard);
+  voiceCapture.finish = null;
   voiceCapture.stream?.getTracks().forEach(track => track.stop());
   voiceCapture.stream = null;
   voiceCapture.recorder = null;
@@ -4290,6 +4345,37 @@ function accountByUse(accounts) {
   const last = new Map();
   for (const tx of state.transactions) if (accounts.some(account => account.id === tx.accountId)) last.set(tx.accountId, (last.get(tx.accountId) || 0) + Math.pow(0.5, Math.max(0, Date.now() - Date.parse(tx.date)) / 2592e6));
   return [...accounts].sort((a, b) => (last.get(b.id) || 0) - (last.get(a.id) || 0))[0];
+}
+// "Sam pagó", "Sam paid for me", "paid by Sam", "pagó Sam": the person next to the word for paying is who paid.
+function payerNamedInSpeech(draft, people) {
+  const said = ' ' + spokenWords(draft.transcript) + ' ';
+  if (!said.trim() || /\b(i|yo) (paid|pague)\b|\bpague yo\b|\bi paid\b/.test(said)) return '';
+  const paying = '(?:paid|pago|pagaron|pay|pagado)';
+  for (const name of people) {
+    const word = spokenWords(name);
+    if (!word) continue;
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(' ' + escaped + ' ' + paying + ' ').test(said) || new RegExp(' ' + paying + ' (?:for me |por mi )?(?:by |por |de )?' + escaped + ' ').test(said) || new RegExp(' (?:paid|pagado) by ' + escaped + ' ').test(said)) return name;
+  }
+  return '';
+}
+// The group the person means, when Buddi already has it: by the name said, by the name anywhere in the phrase,
+// or by the people named ("between Daniela, Mari, Charito") when exactly one group has them.
+function groupMatchingSpeech(draft) {
+  const groups = state.groups.filter(group => !isDirectGroup(group));
+  if (!groups.length) return null;
+  const padded = text => ' ' + spokenWords(text) + ' ', said = padded([draft.transcript, draft.description].join(' ')), asked = spokenWords(draft.groupName);
+  if (asked) {
+    const match = groups.find(group => spokenWords(group.name) === asked) || groups.find(group => { const name = spokenWords(group.name); return name && (name.includes(asked) || asked.includes(name)); });
+    if (match) return match;
+  }
+  const inPhrase = groups.filter(group => { const name = spokenWords(group.name); return name.length > 2 && said.includes(' ' + name + ' '); }).sort((a, b) => b.name.length - a.name.length)[0];
+  if (inPhrase) return inPhrase;
+  const names = (draft.participants || []).filter(name => !isSelfName(name)).map(spokenWords).filter(Boolean);
+  if (names.length < 2) return null;
+  const holding = groups.filter(group => { const members = new Set((group.members || []).map(member => spokenWords(member.display_name))); return names.every(name => members.has(name)); });
+  const exact = holding.filter(group => (group.members || []).length === names.length);
+  return exact.length === 1 ? exact[0] : holding.length === 1 ? holding[0] : null;
 }
 // People whose name is in the text. A misheard letter still counts ("Jhon" for "John").
 function peopleIn(text, people) {
@@ -4566,18 +4652,31 @@ function applyAiDraft(draft) {
   filled.note = ['transfer', 'personal_expense'].includes(draft.transactionType) ? fillWholeBalance(draft, from, filled) : '';
   if (draft.transactionType === 'balance_adjustment' && ['increase', 'decrease'].includes(draft.adjustmentDirection)) fillByAi('adjustment-direction', draft.adjustmentDirection, filled, 'direction');
   if (draft.transactionType === 'shared_expense') {
+    // "Me" is never a person to add, and a named payer who is not the speaker is always someone else.
+    let people = (draft.participants || []).filter(name => !isSelfName(name));
+    // The words win over a contradictory answer: "Sam pagó" means Sam paid, even if the AI said "you" or did not say.
+    const payerName = (isSelfName(draft.payerName) ? '' : String(draft.payerName || '').trim()) || payerNamedInSpeech(draft, people);
+    const someoneElsePaid = draft.payer === 'someone_else' || Boolean(payerName);
+    if (someoneElsePaid && payerName && !people.some(name => spokenWords(name) === spokenWords(payerName))) people = people.concat(payerName);
+    draft.participants = people;
+    const group = groupMatchingSpeech(draft);
+    if (group) draft.groupName = group.name;
     const mode = document.querySelector('[data-share-mode="' + (draft.groupName ? 'group' : 'person') + '"]');
     mode?.click();
     if (draft.groupName) {
       fillByAi('group-name', draft.groupName, filled, 'group');
-      if (draft.participants?.length) fillByAi('friends', draft.participants.join(', '), filled, 'people');
-    } else if (draft.participants?.length) {
-      fillByAi(mode ? 'share-person' : 'friends', draft.participants.join(', '), filled, 'people');
+      // A group the app knows brings its own people; the voice only adds the ones it named.
+      const members = group ? group.members.map(member => member.display_name) : [];
+      const everyone = [...new Map(members.concat(people).map(name => [name.toLowerCase(), name])).values()].filter(name => !isSelfName(name));
+      if (everyone.length) fillByAi('friends', everyone.join(', '), filled, 'people');
+    } else if (people.length) {
+      fillByAi(mode ? 'share-person' : 'friends', people.join(', '), filled, 'people');
     }
-    if (draft.payer === 'someone_else') {
+    if (someoneElsePaid) {
       fillByAi('shared-payer', 'someone-else', filled, 'who paid');
-      if (draft.payerName) fillByAi('payer-name', draft.payerName, filled, 'who paid');
+      if (payerName) fillByAi('payer-name', payerName, filled, 'who paid');
     } else if (draft.payer === 'you') fillByAi('shared-payer', 'you', filled);
+    draft.payer = someoneElsePaid ? 'someone_else' : draft.payer; draft.payerName = payerName;
     syncPayerFields();
     if (draft.payer === 'someone_else' && isCurrencyCode(draft.currency) && [...document.getElementById('shared-currency').options].some(option => option.value === draft.currency)) fillByAi('shared-currency', draft.currency, filled, 'currency');
     const spoken = spokenSplit(draft);
@@ -4644,38 +4743,89 @@ async function requestAiDraft(payload) {
   }
 }
 
+// Stop listening and send what was heard. Safe to call twice, and it does not depend on the browser answering:
+// on an iPhone the recorder can stay silent after the page was in the background, so a short guard finishes the work itself.
+function stopVoiceRecording() {
+  const recorder = voiceCapture.recorder;
+  if (!recorder) return;
+  clearInterval(voiceCapture.timer);
+  setAiState('analyzing', 'Reading your audio…');
+  voiceCapture.analyzingSince = Date.now();
+  const finish = voiceCapture.finish;
+  voiceCapture.stopGuard = setTimeout(() => finish?.(), 1200);
+  try { if (recorder.state === 'recording') { recorder.requestData?.(); recorder.stop(); } else finish?.(); }
+  catch { finish?.(); }
+}
+
 async function toggleVoiceRecording() {
-  if (voiceCapture.recorder) { if (voiceCapture.recorder.state === 'recording') voiceCapture.recorder.stop(); return; }
+  if (voiceCapture.recorder) { stopVoiceRecording(); return; }
   setEntryMode('voice');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setAiState('error', 'This browser cannot record audio. Fill it by hand.'); return; }
   const run = ++voiceCapture.run;
   setAiState('waiting', 'Allow the microphone if the browser asks.');
+  voiceCapture.waitingSince = Date.now();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio:true }); }
   catch { if (run === voiceCapture.run) setAiState('error', 'Buddi cannot use the microphone. Allow it in the browser’s address bar and try again.'); return; }
   if (run !== voiceCapture.run) { stream.getTracks().forEach(track => track.stop()); return; }
   const chunks = [];
-  const recorder = new MediaRecorder(stream);
-  Object.assign(voiceCapture, { recorder, stream, seconds:0 });
+  // Speech needs little: a low bit rate makes the audio several times smaller, so it uploads and is read faster.
+  let recorder;
+  try { recorder = new MediaRecorder(stream, { audioBitsPerSecond:32000 }); } catch { recorder = new MediaRecorder(stream); }
+  Object.assign(voiceCapture, { recorder, stream, seconds:0, startedAt:Date.now() });
   recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-  recorder.onstop = async () => {
-    const seconds = voiceCapture.seconds;
+  let finished = false;
+  const finish = async () => {
+    if (finished) return;
+    finished = true;
+    if (run !== voiceCapture.run) return;
+    const seconds = Math.round((Date.now() - voiceCapture.startedAt) / 1000);
     releaseMicrophone();
-    const blob = new Blob(chunks, { type:recorder.mimeType });
-    if (!blob.size) { setAiState('error', 'Nothing was recorded. Try again.'); return; }
-    const audio = await blobToBase64(blob);
+    setAiState('analyzing', 'Reading your audio…');
+    voiceCapture.analyzingSince = Date.now();
+    const blob = new Blob(chunks, { type:recorder.mimeType || 'audio/mp4' });
+    if (!blob.size) { setAiState('error', 'Nothing was recorded. Tap the mic to try again.'); return; }
+    let audio;
+    try { audio = await blobToBase64(blob); } catch { setAiState('error', 'Could not read the recording. Tap the mic to try again.'); return; }
     if (run !== voiceCapture.run) return;
     const type = (recorder.mimeType || 'audio/webm').split(';')[0];
     requestAiDraft({ audio, mimeType: type === 'audio/mp4' ? 'audio/m4a' : type, seconds });
   };
-  recorder.start();
+  voiceCapture.finish = finish;
+  recorder.onstop = finish;
+  // The microphone can be taken away (a call, another app, a locked phone): finish with what was heard.
+  stream.getTracks().forEach(track => { track.onended = () => { if (voiceCapture.recorder === recorder) stopVoiceRecording(); }; });
+  recorder.start(1000);
   const tick = () => setAiState('listening', voiceCapture.seconds + 's. Tap the square when you finish.');
+  voiceCapture.seconds = 0;
   tick();
   voiceCapture.timer = setInterval(() => {
-    voiceCapture.seconds += 1;
-    if (voiceCapture.seconds >= AI_MAX_SECONDS) recorder.stop(); else tick();
-  }, 1000);
+    voiceCapture.seconds = Math.round((Date.now() - voiceCapture.startedAt) / 1000);
+    if (voiceCapture.seconds >= AI_MAX_SECONDS) stopVoiceRecording(); else tick();
+  }, 500);
 }
+
+// Leaving the page (another app, a locked phone) must never leave Buddi half-recording. iOS pauses the recorder and the
+// timers, so on the way out the audio heard so far is kept, and on the way back anything stuck is freed.
+function voiceAway() { if (voiceCapture.recorder && document.querySelector('.voice-entry')?.dataset.state === 'listening') stopVoiceRecording(); }
+function voiceBack() {
+  const box = document.querySelector('.voice-entry'), now = Date.now();
+  if (!box) return;
+  const stateName = box.dataset.state;
+  if (voiceCapture.recorder) {
+    const dead = voiceCapture.recorder.state !== 'recording' || !voiceCapture.stream?.getTracks().some(track => track.readyState === 'live');
+    if (dead || stateName === 'analyzing') voiceCapture.finish?.();
+  } else if (stateName === 'waiting') {
+    voiceCapture.run += 1;
+    setAiState('idle', 'Tap the mic and say what you spent.');
+  } else if (stateName === 'analyzing' && now - (voiceCapture.analyzingSince || now) > AI_WAIT_SECONDS * 1000) {
+    voiceCapture.run += 1;
+    setAiState('error', 'The connection was interrupted. Tap the mic to try again.');
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') voiceAway(); else voiceBack(); });
+window.addEventListener('pagehide', voiceAway);
+window.addEventListener('pageshow', voiceBack);
 
 // Another account chosen after "all of it": the amount follows, unless the person already changed it.
 for (const id of ['source-account', 'account']) document.getElementById(id).addEventListener('change', event => {

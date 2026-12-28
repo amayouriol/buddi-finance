@@ -82,30 +82,56 @@ async function askGemini(apiKey: string, input: unknown, responseSchema: unknown
   // Matching many people to many lines is harder: there the stronger model goes first.
   const models = [...new Set(carefully ? [model, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] : ['gemini-3.5-flash-lite', model, 'gemini-3.1-flash-lite'])];
   let failure = 'The AI service did not answer in time.';
-  for (const candidate of models) {
+  type Outcome = { upstream: Response | null; failure: string; status: number };
+  const body = JSON.stringify({ input, response_format: { type: 'text', mime_type: 'application/json', schema: responseSchema } });
+  const run = async (candidate: string, signal: AbortSignal): Promise<Outcome & { fatal?: boolean }> => {
     try {
       const attempt = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          model: candidate,
-          input,
-          response_format: { type: 'text', mime_type: 'application/json', schema: responseSchema },
-        }),
-        signal: AbortSignal.timeout(timeout),
+        body: body.replace('{', `{"model":${JSON.stringify(candidate)},`),
+        signal,
       });
       if (attempt.ok) return { upstream: attempt, failure: '', status: 200 };
-      if (attempt.status === 401 || attempt.status === 403) return { upstream: null, failure: 'The Gemini API key was rejected. Check GEMINI_API_KEY in supabase/functions/.env.', status: 502 };
+      if (attempt.status === 401 || attempt.status === 403) return { upstream: null, failure: 'The Gemini API key was rejected. Check GEMINI_API_KEY in supabase/functions/.env.', status: 502, fatal: true };
       // Google's own message says what was wrong. It never contains the key.
       const detail = cleanText((await attempt.json().catch(() => null))?.error?.message, 300);
       console.error('Gemini error', candidate, attempt.status, detail);
-      failure = attempt.status === 429 ? 'The AI service is at its request limit.' : `The AI service answered with error ${attempt.status}. ${detail}`;
+      return { upstream: null, failure: attempt.status === 429 ? 'The AI service is at its request limit.' : `The AI service answered with error ${attempt.status}. ${detail}`, status: 502 };
     } catch (error) {
       console.error('Gemini request failed', candidate, String(error));
-      failure = 'The AI service did not answer in time.';
+      return { upstream: null, failure: 'The AI service did not answer in time.', status: 502 };
     }
-  }
-  return { upstream: null, failure, status: 502 };
+  };
+  // The next model starts when one fails, and also when one is merely slow: the first good answer wins and the rest are dropped.
+  // Waiting for a full timeout before trying another model was what made a slow answer feel like a frozen app.
+  const hedge = carefully ? 15000 : 5000;
+  return await new Promise<Outcome>(resolve => {
+    const controllers = new Map<string, AbortController>();
+    let next = 0, pending = 0, done = false, hedgeTimer: number | undefined;
+    const finish = (outcome: Outcome, winner?: string) => {
+      done = true; clearTimeout(hedgeTimer);
+      for (const [name, controller] of controllers) if (name !== winner) controller.abort();
+      resolve(outcome);
+    };
+    const launch = () => {
+      if (done || next >= models.length) return;
+      const candidate = models[next++], controller = new AbortController();
+      controllers.set(candidate, controller); pending++;
+      const timer = setTimeout(() => controller.abort(), timeout);
+      clearTimeout(hedgeTimer); hedgeTimer = setTimeout(launch, hedge);
+      run(candidate, controller.signal).then(result => {
+        clearTimeout(timer); pending--;
+        if (done) { result.upstream?.body?.cancel().catch(() => {}); return; }
+        if (result.upstream) return finish(result, candidate);
+        if (result.fatal) return finish(result);
+        failure = result.failure;
+        if (next < models.length) launch();
+        else if (pending === 0) finish({ upstream: null, failure, status: 502 });
+      });
+    };
+    launch();
+  });
 }
 
 // What is this name? Google receives the name, the list of types and the person's category names. Nothing else.
@@ -337,6 +363,9 @@ Only extract facts clearly present in the phrase. Never invent an amount, curren
 If the amount is absent or ambiguous, return amount 0 and include "amount" in missing_fields.
 If currency is not explicit, return "unknown". "$", "dólares", "dollars" and "USD" mean USD; "S/", "soles" and "PEN" mean PEN. For any other currency return its ISO 4217 code: euros or "€" EUR, pesos mexicanos MXN, pesos argentinos ARS, pesos chilenos CLP, pesos colombianos COP, yen or "¥" JPY, libras or "£" GBP, reales BRL, francos suizos CHF, dólares canadienses CAD.
 If the transaction type is unclear, return "unknown" and ask one short clarifying_question.
+The speaker is the person using the app. "I", "me", "my", "myself", "yo", "mí", "mi", "conmigo" are the speaker, never another person: never put them in participants, payer_name or counterparty (use is_you in split_entries). In "Samantha paid for me", the participants are ["Samantha"] and the speaker is already in the split.
+Who paid: payer is "you" only when the speaker says they paid ("I paid", "yo pagué", "pagué yo"). When a named person paid ("Sam paid", "Sam pagó", "pagó Sam", "Samantha paid for me", "me pagó Ana") payer is "someone_else" and payer_name is that person's name; that person is also one of the participants. Never return payer "you" when another person is named as the one who paid.
+When the phrase says "shared expense between Daniela, Mari, Charito", or names a group such as "shared Peru Spotify expense", put the people in participants and the group's name in group_name, spelled as said.
 For shared expenses, identify group, participants, payer, and owner_share only if stated. If owner_share is not stated, return 0 so the app can propose an equal split for review. If the payer is unclear, return payer "unknown" and ask who paid.
 How a shared expense is divided (split_mode, split_entries, split_question). Leave split_entries empty and split_mode "unknown" unless the phrase says the division is not simply equal.
 - "equal": everyone pays the same. Leave split_entries empty.
@@ -402,6 +431,14 @@ ${text}
       transcript: cleanText(parsed.transcript, 300),
     };
 
+    // The speaker is never a second person, and a named payer is never "you".
+    const selfWords = new Set(['me', 'myself', 'i', 'my', 'you', 'yo', 'mi', 'conmigo', 'yo mismo', 'yo misma', 'moi', 'self']);
+    const isSelf = (name: string) => selfWords.has(name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim());
+    draft.participants = draft.participants.filter((name: string) => !isSelf(name));
+    draft.splitEntries = draft.splitEntries.filter((entry: any) => entry.isYou || !isSelf(entry.name));
+    if (isSelf(draft.payerName)) draft.payerName = '';
+    if (draft.payerName) draft.payer = 'someone_else';
+    if (draft.payerName && !draft.participants.some((name: string) => name.toLowerCase() === draft.payerName.toLowerCase()) && draft.participants.length < 12 && draft.transactionType === 'shared_expense') draft.participants.push(draft.payerName);
     // Everyone named in the division takes part, even if the participants list left them out.
     const known = new Set(draft.participants.map((name: string) => name.toLowerCase()));
     for (const entry of draft.splitEntries) {

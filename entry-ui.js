@@ -13,23 +13,38 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
   modal.classList.add('tx-roomy');
 
-  /* ---------- Transaction type: large segmented control ---------- */
-  const SHORT = { personal_expense:'Expense', income:'Income', expense_refund:'Refund', transfer:'Transfer', balance_adjustment:'Adjust', shared_expense:'Shared' };
+  /* ---------- Transaction type, and apart from it the operation ---------- */
+  // Income, expense and a shared expense are what a transaction IS. A refund, a transfer between accounts and a balance adjustment are operations on money.
+  const SHORT = { personal_expense:'Expense', income:'Income', expense_refund:'Reimbursement', transfer:'Transfer', balance_adjustment:'Adjustment', shared_expense:'Split' };
+  const TYPES = ['personal_expense', 'income', 'shared_expense'], OPERATIONS = ['expense_refund', 'transfer', 'balance_adjustment'];
   const typeLabel = kindSelect.closest('label');
-  const seg = document.createElement('div');
-  seg.className = 'kind-seg'; seg.id = 'kind-seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Transaction type');
-  typeLabel?.parentNode.insertBefore(seg, typeLabel);
+  const make = (id, title, label) => {
+    const box = document.createElement('div');
+    box.className = 'kind-block'; box.id = id + '-block';
+    box.innerHTML = '<span class="kind-title">' + esc(title) + '</span><div class="kind-seg" id="' + id + '" role="group" aria-label="' + esc(label) + '"></div>';
+    return box;
+  };
+  const typeBlock = make('kind-seg', 'Transaction type', 'Transaction type'), opBlock = make('op-seg', 'Operation type', 'Operation type');
+  typeLabel?.parentNode.insertBefore(typeBlock, typeLabel); typeLabel?.parentNode.insertBefore(opBlock, typeLabel);
+  const seg = typeBlock.querySelector('.kind-seg'), opSeg = opBlock.querySelector('.kind-seg');
   function renderSeg() {
-    const html = [...kindSelect.options].filter(option => !option.hidden).map(option => '<button type="button" data-kind="' + esc(option.value) + '" aria-pressed="' + (option.value === kindSelect.value) + '"' + (option.disabled ? ' disabled' : '') + '>' + esc(SHORT[option.value] || option.textContent.trim()) + '</button>').join('');
-    if (seg.dataset.html !== html) { seg.dataset.html = html; seg.innerHTML = html; }
+    const options = [...kindSelect.options].filter(option => !option.hidden);
+    const draw = (box, wrapper, kinds) => {
+      const list = options.filter(option => kinds.includes(option.value));
+      wrapper.classList.toggle('hidden', !list.length);
+      const html = list.map(option => '<button type="button" data-kind="' + esc(option.value) + '" aria-pressed="' + (option.value === kindSelect.value) + '"' + (option.disabled ? ' disabled' : '') + '>' + esc(SHORT[option.value] || option.textContent.trim()) + '</button>').join('');
+      if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+    };
+    draw(seg, typeBlock, TYPES); draw(opSeg, opBlock, OPERATIONS);
   }
-  seg.addEventListener('click', event => {
+  const pickKind = event => {
     const button = event.target.closest('[data-kind]');
     if (!button || button.disabled || kindSelect.value === button.dataset.kind) return;
     kindSelect.value = button.dataset.kind;
     kindSelect.dispatchEvent(new Event('change', { bubbles:true }));
     renderSeg();
-  });
+  };
+  seg.addEventListener('click', pickKind); opSeg.addEventListener('click', pickKind);
   kindSelect.addEventListener('change', renderSeg);
 
   /* ---------- Accounts: show the name, not the currency code ---------- */
@@ -233,4 +248,165 @@
     finally { button.disabled = false; }
   });
   byId('auth-change')?.addEventListener('click', () => { if (typeof setAuthStep === 'function') setAuthStep('email'); byId('auth-code').value = ''; byId('auth-email').focus(); });
+})();
+
+/* ---------- Group: choose it by icon and name, or make one right there ---------- */
+(function () {
+  const byId = id => document.getElementById(id);
+  const modal = byId('transaction-modal'), field = byId('group-name-field'), input = byId('group-name');
+  if (!modal || !field || !input) return;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+  // The text field stays as the form's own data (voice, editing and saving all use it); the person picks from faces instead of typing.
+  field.classList.add('picker-source');
+  const box = document.createElement('div');
+  box.className = 'group-picker hidden'; box.id = 'group-picker'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Group');
+  box.innerHTML = '<span class="group-picker-title" id="group-picker-title">Which group?</span><div class="group-chips" id="group-chips"></div><div class="group-new hidden" id="group-new"><input id="group-new-name" maxlength="80" placeholder="Name of the new group" autocomplete="off" aria-label="Name of the new group" /><button type="button" class="primary-button" id="group-new-ok">Create</button><button type="button" class="cancel-button" id="group-new-cancel">Cancel</button></div><p class="form-error hidden" id="group-new-error" role="alert"></p>';
+  field.insertAdjacentElement('afterend', box);
+  const chips = box.querySelector('#group-chips'), creator = box.querySelector('#group-new'), nameInput = box.querySelector('#group-new-name'), problem = box.querySelector('#group-new-error');
+  const groups = () => state.groups.filter(group => !isDirectGroup(group)).slice().sort((a, b) => a.name.localeCompare(b.name));
+  function render() {
+    const show = !field.classList.contains('hidden') && !modal.classList.contains('trip-split-form');
+    box.classList.toggle('hidden', !show);
+    if (!show) return;
+    const wanted = input.value.trim().toLowerCase(), list = groups(), known = list.some(group => group.name.toLowerCase() === wanted);
+    const chip = (group, on) => '<button type="button" class="group-chip' + (on ? ' is-picked' : '') + '" data-group="' + esc(group.id) + '" aria-pressed="' + on + '"><span class="group-chip-icon" aria-hidden="true">' + icon(groupIconOf(group)) + (on ? '<i>✓</i>' : '') + '</span><small>' + esc(group.name) + '</small></button>';
+    const html = (wanted && !known ? '<button type="button" class="group-chip is-picked" data-group="" aria-pressed="true"><span class="group-chip-icon" aria-hidden="true">' + icon('users') + '<i>✓</i></span><small>' + esc(input.value.trim()) + '</small></button>' : '')
+      + list.map(group => chip(group, group.name.toLowerCase() === wanted)).join('')
+      + '<button type="button" class="group-chip group-chip-add" data-new-group aria-label="Create a new group"><span class="group-chip-icon" aria-hidden="true">+</span><small>New group</small></button>';
+    if (chips.dataset.html !== html) { chips.dataset.html = html; chips.innerHTML = html; }
+  }
+  function choose(group) {
+    const friends = byId('friends');
+    input.value = group ? group.name : '';
+    // A group brings its own people. They can still be taken off one by one.
+    friends.value = group ? (group.members || []).map(member => member.display_name).join(', ') : '';
+    byId('payer-name').value = ''; byId('shared-payer').value = 'you';
+    friends.dispatchEvent(new Event('input', { bubbles:true }));
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+    if (typeof syncPayerFields === 'function') syncPayerFields();
+    if (typeof updateSplitPreview === 'function') updateSplitPreview();
+    render();
+  }
+  chips.addEventListener('click', event => {
+    if (event.target.closest('[data-new-group]')) { creator.classList.remove('hidden'); problem.classList.add('hidden'); nameInput.value = ''; nameInput.focus(); return; }
+    const button = event.target.closest('[data-group]');
+    if (!button) return;
+    const group = state.groups.find(item => item.id === button.dataset.group);
+    if (button.getAttribute('aria-pressed') === 'true') choose(null); else if (group) choose(group);
+  });
+  async function create() {
+    const name = nameInput.value.replace(/\s+/g, ' ').trim(), ok = box.querySelector('#group-new-ok');
+    if (!name) { problem.textContent = 'Write a name for the group.'; problem.classList.remove('hidden'); return; }
+    ok.disabled = true;
+    try { const group = await findOrCreateGroup(name, []); creator.classList.add('hidden'); choose(group); }
+    catch (error) { problem.textContent = error.message || 'The group could not be created. Try again.'; problem.classList.remove('hidden'); }
+    finally { ok.disabled = false; }
+  }
+  box.querySelector('#group-new-ok').addEventListener('click', create);
+  box.querySelector('#group-new-cancel').addEventListener('click', () => creator.classList.add('hidden'));
+  nameInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); create(); } });
+  input.addEventListener('input', render); input.addEventListener('change', render);
+  new MutationObserver(render).observe(field, { attributes:true, attributeFilter:['class'] });
+  new MutationObserver(render).observe(modal, { attributes:true, attributeFilter:['class'] });
+  setInterval(() => { if (!modal.classList.contains('hidden')) render(); }, 500);
+  render();
+})();
+
+/* ---------- Category: type to find it, or add the one that is missing ---------- */
+(function () {
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+  const fold = text => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  function combo(selectId, noun) {
+    const select = document.getElementById(selectId), label = select?.closest('label');
+    if (!select || !label) return;
+    label.classList.add('cat-combo-on');
+    const box = document.createElement('div');
+    box.className = 'cat-combo';
+    box.innerHTML = '<button type="button" class="cat-current" aria-haspopup="listbox" aria-expanded="false"></button><div class="cat-panel hidden"><input type="search" placeholder="Type to find or add" autocomplete="off" maxlength="60" aria-label="Find or add a ' + noun + '"><div class="cat-list" role="listbox"></div></div>';
+    label.appendChild(box);
+    const current = box.querySelector('.cat-current'), panel = box.querySelector('.cat-panel'), input = box.querySelector('input'), list = box.querySelector('.cat-list');
+    // A click inside the panel is not a click on the label, so it never reaches the hidden select.
+    box.addEventListener('click', event => event.preventDefault());
+    const names = () => [...select.options].filter(option => option.value).map(option => option.value);
+    function renderCurrent() {
+      const html = select.value ? '<span>' + esc(select.value) + '</span>' : '<span class="cat-none">' + esc(select.options[0]?.textContent || 'Choose') + '</span>';
+      if (current.dataset.html !== html) { current.dataset.html = html; current.innerHTML = html; }
+    }
+    function renderList() {
+      const typed = input.value.trim(), find = fold(typed), all = names(), shown = all.filter(name => !find || fold(name).includes(find));
+      const canAdd = typed && typeof window.buddiNewCategory?.[selectId] === 'function' && state.categoriesEditable !== false && !all.some(name => fold(name) === find);
+      list.innerHTML = shown.map(name => '<button type="button" role="option" class="cat-row" data-cat="' + esc(name) + '" aria-selected="' + (name === select.value) + '">' + esc(name) + '</button>').join('')
+        + (!shown.length && !canAdd ? '<div class="cat-empty">Nothing matches.</div>' : '')
+        + (canAdd ? '<button type="button" class="cat-row cat-add" data-cat-add="' + esc(typed) + '">＋ Add “' + esc(typed) + '”</button>' : '');
+    }
+    function open(on) {
+      panel.classList.toggle('hidden', !on); current.setAttribute('aria-expanded', String(on));
+      if (on) { input.value = ''; renderList(); setTimeout(() => input.focus(), 30); }
+    }
+    current.addEventListener('click', () => open(panel.classList.contains('hidden')));
+    input.addEventListener('input', renderList);
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.stopPropagation(); open(false); current.focus(); }
+      if (event.key === 'Enter') { event.preventDefault(); (list.querySelector('.cat-row:not(.cat-add)') && fold(input.value) !== '' && list.querySelectorAll('.cat-row:not(.cat-add)').length === 1 ? list.querySelector('.cat-row:not(.cat-add)') : list.querySelector('.cat-add') || list.querySelector('.cat-row'))?.click(); }
+    });
+    list.addEventListener('click', async event => {
+      const add = event.target.closest('[data-cat-add]'), row = event.target.closest('[data-cat]');
+      if (add) { add.disabled = true; try { await window.buddiNewCategory[selectId](add.dataset.catAdd); } finally { open(false); renderCurrent(); } return; }
+      if (!row) return;
+      select.value = row.dataset.cat; select.dispatchEvent(new Event('change', { bubbles:true }));
+      open(false); renderCurrent(); current.focus();
+    });
+    document.addEventListener('click', event => { if (!panel.classList.contains('hidden') && !box.contains(event.target)) open(false); });
+    select.addEventListener('change', renderCurrent);
+    new MutationObserver(renderCurrent).observe(select, { childList:true, subtree:true });
+    setInterval(() => { if (!document.getElementById('transaction-modal').classList.contains('hidden')) renderCurrent(); }, 500); // values set from code fire no event
+    renderCurrent();
+  }
+  combo('category', 'category');
+  combo('income-category', 'income source');
+})();
+
+/* ---------- Currencies: the ones the accounts really use, with USD always first ---------- */
+(function () {
+  const names = (() => { try { return new Intl.DisplayNames(['en'], { type:'currency' }); } catch { return null; } })();
+  const nameOf = code => { try { const text = names && names.of(code); return text && text !== code ? text : ''; } catch { return ''; } };
+  function codes(extra = []) {
+    const weight = new Map([['USD', 1e9]]);
+    for (const account of state.accounts.concat(state.archivedAccounts || [])) { const code = String(account.currency || '').toUpperCase(); if (code) weight.set(code, (weight.get(code) || 0) + 1000); }
+    for (const tx of state.transactions) { const code = String(tx.currency || '').toUpperCase(); if (code) weight.set(code, (weight.get(code) || 0) + 1); }
+    for (const code of extra) if (/^[A-Z]{3}$/.test(code) && !weight.has(code)) weight.set(code, 0);
+    return [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(entry => entry[0]);
+  }
+  function fill(id, long, first) {
+    const select = document.getElementById(id);
+    if (!select) return;
+    const keep = select.value, list = codes([keep]);
+    const html = (first ? '<option value="all">' + first + '</option>' : '') + list.map(code => '<option value="' + code + '">' + (long && nameOf(code) ? code + ' · ' + nameOf(code) : code) + '</option>').join('');
+    if (select.dataset.html !== html) { select.dataset.html = html; select.innerHTML = html; if ([...select.options].some(option => option.value === keep)) select.value = keep; }
+  }
+  function sync() { fill('filter-currency', false, 'All currencies'); fill('shared-currency', true); fill('bill-currency', true); }
+  const baseRenderAll = renderAll;
+  renderAll = function () { const result = baseRenderAll.apply(this, arguments); sync(); return result; };
+  sync();
+})();
+
+/* ---------- Add transaction: full the first time, icons only afterwards; and a Home glow that follows the budget ---------- */
+(function () {
+  const compact = () => document.body.classList.toggle('qa-compact', Boolean(state.prefs && state.prefs.quickAddUsed));
+  document.addEventListener('click', event => {
+    if (!event.target.closest('[data-quick-add], [data-trip-register]') || (state.prefs && state.prefs.quickAddUsed)) return;
+    if (typeof savePreferences === 'function') savePreferences({ quickAddUsed:true });
+    compact();
+  }, true);
+  function mood() {
+    const home = document.getElementById('overview-view');
+    if (!home) return;
+    const bars = [...document.querySelectorAll('#daily-budget .hb-track span')];
+    const tone = bars.some(bar => bar.classList.contains('is-over')) ? 'over' : bars.some(bar => bar.classList.contains('is-near')) ? 'near' : 'ok';
+    if (home.dataset.mood !== tone) home.dataset.mood = tone;
+  }
+  const baseRenderAll = renderAll;
+  renderAll = function () { const result = baseRenderAll.apply(this, arguments); compact(); mood(); return result; };
+  setInterval(() => { compact(); mood(); }, 2000);
+  compact();
 })();

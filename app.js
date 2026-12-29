@@ -4628,6 +4628,14 @@ function applyAiDraft(draft) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) fillByAi('date', draft.date, filled, 'date');
   const category = [...document.getElementById('category').options].find(option => option.value === draft.category || option.text === draft.category);
   if (category) fillByAi('category', category.value, filled, 'category');
+  if (draft.transactionType === 'income') {
+    // The source is what the person said ("BCP salary"); an existing one with the same words wins, otherwise it becomes a new source.
+    const said = String(draft.incomeSource || '').trim();
+    const key = text => spokenWords(text);
+    const known = said ? categoryNames('income').find(name => key(name) === key(said)) : '';
+    const source = known || said;
+    if (source) { refreshIncomeCategoryOptions(source); fillByAi('income-category', source, filled, 'income source'); }
+  }
 
   if (draft.transactionType !== 'transfer') {
     const known = isCurrencyCode(draft.currency);
@@ -4717,7 +4725,7 @@ async function requestAiDraft(payload) {
   try {
     let waiting;
     const result = await Promise.race([
-      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday() } }),
+      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday(), sources: categoryNames('income') } }),
       new Promise((_, reject) => { waiting = setTimeout(() => reject(new Error('The AI took more than ' + AI_WAIT_SECONDS + ' seconds to answer.')), AI_WAIT_SECONDS * 1000); }),
     ]).finally(() => clearTimeout(waiting));
     if (result.error) {

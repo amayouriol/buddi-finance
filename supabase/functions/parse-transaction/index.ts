@@ -106,7 +106,7 @@ async function askGemini(apiKey: string, input: unknown, responseSchema: unknown
   };
   // The next model starts when one fails, and also when one is merely slow: the first good answer wins and the rest are dropped.
   // Waiting for a full timeout before trying another model was what made a slow answer feel like a frozen app.
-  const hedge = carefully ? 15000 : 5000;
+  const hedge = carefully ? 9000 : 5000;
   return await new Promise<Outcome>(resolve => {
     const controllers = new Map<string, AbortController>();
     let next = 0, pending = 0, done = false, hedgeTimer: number | undefined;

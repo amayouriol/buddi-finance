@@ -973,7 +973,7 @@ async function compactReceiptImage(file) {
   const bitmap = await createImageBitmap(file);
   try {
     const maxSide = Math.max(bitmap.width, bitmap.height);
-    let scale = Math.min(1, 1800 / maxSide);
+    let scale = Math.min(1, 1500 / maxSide);
     for (let attempt = 0; attempt < 2; attempt++) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));

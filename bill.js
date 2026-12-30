@@ -12,22 +12,47 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /* ---------- Sums ---------- */
   // Every line in equal parts among who had it; tax and tip in proportion to what each one had. All in cents, so the parts add up exactly.
+  // The odd cents of a line went to the same first people every time, so seven equal lines left the first ones paying up to 10 cents more.
+  // Now they move along from line to line. Bills saved before that (note version 1) keep the old way, so what they show still adds up to what was saved.
+  function partsOf(items) {
+    let carry = 0;
+    return items.map(item => {
+      const parts = splitCents(item.price, item.who.length || 1).map(cents);
+      if (items.legacy || parts.length < 2) return parts;
+      const count = parts.length, rest = Math.min(...parts) === Math.max(...parts) ? 0 : parts.filter(part => part === Math.max(...parts)).length, base = Math.min(...parts);
+      const turn = parts.map(() => base);
+      for (let k = 0; k < rest; k += 1) turn[(carry + k) % count] += 1;
+      carry += rest;
+      return turn;
+    });
+  }
   function billShares(items, tax, tip) {
-    const food = new Map();
-    for (const item of items) splitCents(item.price, item.who.length || 1).forEach((part, index) => { const who = item.who[index]; if (who) food.set(who, (food.get(who) || 0) + cents(part)); });
+    const food = new Map(), eachPart = partsOf(items);
+    items.forEach((item, at) => eachPart[at].forEach((part, index) => { const who = item.who[index]; if (who) food.set(who, (food.get(who) || 0) + part); }));
     const total = [...food.values()].reduce((sum, value) => sum + value, 0), extra = cents(tax) + cents(tip);
+    if (!items.legacy && total) {
+      // Each person's exact part (their share of every line plus their share of tax and tip), rounded together so equal shares come out equal.
+      const exactFood = new Map();
+      for (const item of items) for (const who of item.who) exactFood.set(who, (exactFood.get(who) || 0) + cents(item.price) / item.who.length);
+      const sumFood = [...exactFood.values()].reduce((sum, value) => sum + value, 0), whole = sumFood + extra;
+      const people = [...food.keys()].map(who => { const share = exactFood.get(who) || 0, exact = share + extra * share / sumFood; return { who, exact, cents:Math.floor(exact + 1e-9) }; });
+      let left = Math.round(whole) - people.reduce((sum, row) => sum + row.cents, 0);
+      for (const row of [...people].sort((a, b) => (b.exact - b.cents) - (a.exact - a.cents))) { if (left <= 0) break; row.cents += 1; left -= 1; }
+      return people.map(row => { const base = Math.min(food.get(row.who), row.cents); return { who:row.who, food:base / 100, extra:(row.cents - base) / 100, total:row.cents / 100 }; });
+    }
     const rows = [...food].map(([who, base]) => { const exact = total ? extra * base / total : 0; return { who, base, extra:Math.floor(exact), rest:exact - Math.floor(exact) }; });
     let left = extra - rows.reduce((sum, row) => sum + row.extra, 0);
-    for (const row of [...rows].sort((a, b) => b.rest - a.rest)) { if (left <= 0) break; row.extra += 1; left -= 1; }
+    // The same remainder goes first to who has paid least so far, so equal shares stay equal.
+    for (const row of [...rows].sort((a, b) => b.rest - a.rest || (a.base + a.extra) - (b.base + b.extra))) { if (left <= 0) break; row.extra += 1; left -= 1; }
     return rows.map(row => ({ who:row.who, food:row.base / 100, extra:row.extra / 100, total:(row.base + row.extra) / 100 }));
   }
   // What one person had. Equal units shared by the same number of people are one line.
   function linesOf(items, who) {
-    const lines = new Map();
-    for (const item of items) {
+    const lines = new Map(), eachPart = partsOf(items);
+    for (const [at, item] of items.entries()) {
       if (!item.who.includes(who)) continue;
       const key = searchable(item.name) + '|' + item.who.length, line = lines.get(key) || { name:item.name, cents:0, people:item.who.length, units:0 };
-      line.units += 1; line.cents += cents(splitCents(item.price, item.who.length)[item.who.indexOf(who)]);
+      line.units += 1; line.cents += eachPart[at][item.who.indexOf(who)];
       lines.set(key, line);
     }
     return [...lines.values()].map(line => ({ name:(line.units > 1 ? line.units + ' × ' : '') + line.name, part:line.cents / 100, people:line.people }));
@@ -445,7 +470,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const names = others.map(share => share.who), group = await findOrCreateGroup('', paidByOther ? names.concat(payer) : names), ids = new Map([[ME, ME]]);
       for (const name of names) ids.set(name, (await upsertMember(group.id, name)).id);
       const payerMember = paidByOther ? await upsertMember(group.id, payer) : null;
-      const note = 'bill:' + JSON.stringify({ v:1, items:items.map(item => ({ n:item.name, p:item.price, w:item.who.map(who => ids.get(who)) })), tax, tip });
+      const note = 'bill:' + JSON.stringify({ v:2, items:items.map(item => ({ n:item.name, p:item.price, w:item.who.map(who => ids.get(who)) })), tax, tip });
       const created = await db.from('transactions').insert({ type:'shared_expense', status:'draft', description:title, note, occurred_at:date + 'T12:00:00', amount:total, currency, category:byId('bill-category').value, account_id:paidByOther ? null : account.id, group_id:group.id, payer_member_id:payerMember?.id || null, capture_source:bill.file ? 'receipt' : 'manual' }).select().single();
       if (created.error) throw created.error;
       transaction = created.data;
@@ -474,6 +499,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const data = JSON.parse(tx.note.slice(5)), nameOf = id => id === ME ? ME : memberFor(id)?.display_name || '';
       const items = data.items.map(item => ({ name:String(item.n), price:Number(item.p), who:item.w.map(nameOf) }));
+      if (data.v !== 2) items.legacy = true;
       if (items.some(item => item.who.includes(''))) return null;
       const shares = billShares(items, data.tax, data.tip), expected = new Map([[ME, tx.mine], ...tx.splits.map(split => [nameOf(split.group_member_id), Number(split.share_amount)])]);
       const unchanged = shares.length === expected.size && shares.every(share => Math.abs((expected.get(share.who) ?? -1) - share.total) < 0.005);

@@ -4588,25 +4588,44 @@ function dateFromSpeech(draft) {
 }
 
 // "I moved all the money in BCP": the balance is worked out here, from the records in Buddi, and never sent to the AI.
+const SPEECH_FILLER = /\b(um+|uh+|eh+|ehh|mm+|hmm+|este|pues|bueno|o sea|like|you know|i mean|well)\b/g;
 function saysWholeBalance(transcript, transfer) {
-  const said = spokenWords(transcript);
+  const said = spokenWords(transcript).replace(SPEECH_FILLER, ' ').replace(/\s+/g, ' ').trim();
+  if (balanceShare(transcript)) return false;
   if (/\b(casi todo|casi toda|todo menos|toda menos|todo excepto|todo salvo|menos|excepto|mitad|parte|almost all|almost everything|nearly all|all but|everything but|except|half|part of)\b/.test(said)) return false;
   if (/\btod[oa]s? (?:(?:el|la|los|las|mi|mis) )?(?:saldo|dinero|plata|balance|monto|fondos|efectivo|soles|dolares)\b/.test(said)) return true;
   if (/\btodo lo que (?:(?:me|yo) )?(?:tengo|tenia|hay|habia|queda|quedaba|quedo)\b/.test(said)) return true;
   if (/\b(?:saldo|balance) (?:completo|total|entero)\b|\b(?:whole|entire|full|total) balance\b/.test(said)) return true;
   if (/\ball (?:of )?(?:(?:the|my) )?(?:money|balance|funds|cash|soles|dollars)\b|\b(?:everything|all) (?:that )?(?:i have|i had|is left|was left|there is|there was)\b/.test(said)) return true;
+  if (/\b(?:el|the) (?:total|monto total|total amount)\b|\btodo lo que (?:hay|tengo|tiene)\b|\b(?:all|everything) (?:i|that i) (?:have|had|got)\b|\b(?:todo|toda|completo|completa|entero|entera|everything|entire|whole|complete)\b(?! menos)/.test(said) && transfer && !/\d/.test(said)) return true;
   return transfer && /\btodo(?= (?:de|desde|del|a|al|en|hoy|ayer)\b|$)|\beverything(?= (?:from|in|to|out|today|yesterday)\b|$)|\ball of it\b|\b(?:vacie|vaciar|vacio|emptied|empty)\b/.test(said);
+}
+// "Half of it", "a third", "25%": a part of what the account has, worked out here from the records in Buddi.
+const NUMBER_WORDS = { ten:10, twenty:20, 'twenty five':25, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, 'seventy five':75, eighty:80, ninety:90, 'one hundred':100, diez:10, veinte:20, 'veinticinco':25, treinta:30, cuarenta:40, cincuenta:50, sesenta:60, setenta:70, 'setenta y cinco':75, ochenta:80, noventa:90, cien:100 };
+function balanceShare(transcript) {
+  const raw = String(transcript || ''), said = spokenWords(raw).replace(SPEECH_FILLER, ' ').replace(/\s+/g, ' ').trim();
+  const digits = /(\d+(?:[.,]\d+)?)\s*(?:%|percent|per cent|por ?ciento)/i.exec(raw);
+  if (digits) { const value = Number(digits[1].replace(',', '.')); if (value > 0 && value < 100) return { fraction:value / 100, words:value + '%' }; }
+  const spelled = new RegExp('\\b(' + Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|') + ') (?:percent|per cent|por ciento)\\b').exec(said);
+  if (spelled) return { fraction:NUMBER_WORDS[spelled[1]] / 100, words:NUMBER_WORDS[spelled[1]] + '%' };
+  const parts = [[/\b(?:two thirds|dos tercios|dos terceras partes)\b/, 2 / 3, 'two thirds'], [/\b(?:three quarters|three fourths|tres cuartos|tres cuartas partes)\b/, 3 / 4, 'three quarters'], [/\b(?:half|la mitad|mitad|medio)\b/, 1 / 2, 'half'], [/\b(?:a third|one third|un tercio|la tercera parte|tercera parte)\b/, 1 / 3, 'a third'], [/\b(?:a quarter|one quarter|a fourth|un cuarto|la cuarta parte|cuarta parte)\b/, 1 / 4, 'a quarter'], [/\b(?:a fifth|one fifth|un quinto|la quinta parte)\b/, 1 / 5, 'a fifth']];
+  for (const [pattern, fraction, words] of parts) if (pattern.test(said)) return { fraction, words };
+  return null;
 }
 let wholeBalance = null; // { accountId, amount } while the amount is still the one Buddi put
 function fillWholeBalance(draft, account, filled) {
   wholeBalance = null;
-  if (Number(draft.amount) > 0 || !saysWholeBalance(draft.transcript, draft.transactionType === 'transfer')) return '';
-  if (!account) return 'You said all of it. Choose the account it left and write the amount. ';
-  const amount = Math.round(accountBalance(account) * 100) / 100;
-  if (!(amount > 0)) return account.name + ' has ' + money(amount, account.currency) + ' in Buddi, so there is no balance to use. Write the amount yourself. ';
+  const part = balanceShare(draft.transcript), whole = !part && saysWholeBalance(draft.transcript, draft.transactionType === 'transfer');
+  // The AI sometimes takes "50%" for an amount of 50: with a part or all of a balance said, an amount is only believed when it is not that.
+  const guessed = Number(draft.amount) > 0 && part && Math.abs(Number(draft.amount) - part.fraction * 100) < 0.005;
+  if ((Number(draft.amount) > 0 && !guessed) || (!part && !whole)) return '';
+  const fraction = part ? part.fraction : 1, what = part ? part.words + ' of what ' : 'everything ';
+  if (!account) return 'You said ' + (part ? part.words + ' of it' : 'all of it') + '. Choose the account it left and write the amount. ';
+  const amount = Math.round(accountBalance(account) * fraction * 100) / 100;
+  if (!(amount > 0)) return account.name + ' has ' + money(accountBalance(account), account.currency) + ' in Buddi, so there is no balance to use. Write the amount yourself. ';
   fillByAi('amount', amount.toFixed(2), filled, 'amount');
-  wholeBalance = { accountId:account.id, amount:amount.toFixed(2) };
-  return 'The amount is everything ' + account.name + ' has in Buddi now, ' + money(amount, account.currency) + '. ';
+  wholeBalance = { accountId:account.id, amount:amount.toFixed(2), fraction };
+  return 'The amount is ' + what + account.name + ' has in Buddi now, ' + money(amount, account.currency) + '. ';
 }
 function applyAiDraft(draft) {
   let from = wholeBalance = null;
@@ -4847,11 +4866,11 @@ for (const id of ['source-account', 'account']) document.getElementById(id).addE
   if (!wholeBalance || field.value !== wholeBalance.amount || (kind === 'transfer') !== (id === 'source-account')) return;
   const account = accountFor(event.target.value);
   if (!account || account.id === wholeBalance.accountId) return;
-  const amount = Math.max(0, Math.round(accountBalance(account) * 100) / 100);
+  const fraction = wholeBalance.fraction || 1, amount = Math.max(0, Math.round(accountBalance(account) * fraction * 100) / 100);
   field.value = amount ? amount.toFixed(2) : '';
   field.dispatchEvent(new Event('input', { bubbles:true }));
-  wholeBalance = amount ? { accountId:account.id, amount:amount.toFixed(2) } : null;
-  setAiState('done', amount ? 'The amount is now everything ' + account.name + ' has in Buddi, ' + money(amount, account.currency) + '. Check the fields below, then save.' : account.name + ' has no balance to use in Buddi. Write the amount yourself.');
+  wholeBalance = amount ? { accountId:account.id, amount:amount.toFixed(2), fraction } : null;
+  setAiState('done', amount ? 'The amount is now ' + (fraction < 1 ? 'that part of what ' : 'everything ') + account.name + ' has in Buddi, ' + money(amount, account.currency) + '. Check the fields below, then save.' : account.name + ' has no balance to use in Buddi. Write the amount yourself.');
 });
 document.getElementById('choose-voice').addEventListener('click', toggleVoiceRecording);
 document.getElementById('entry-to-voice').addEventListener('click', toggleVoiceRecording);

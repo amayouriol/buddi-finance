@@ -106,3 +106,7 @@ Vanilla HTML, CSS and JavaScript, [Supabase](https://supabase.com) (Auth, Postgr
 ## Learn more
 
 [Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Feature roadmap](FEATURE_ROADMAP.md)
+
+## License
+
+Buddi's own code is released under the [MIT License](LICENSE). Third-party pieces keep their own licenses: the bundled Supabase JS copy in `assets/vendor` (MIT), SheetJS (Apache-2.0, loaded from its CDN) and the Manrope and Plus Jakarta Sans fonts (SIL OFL, loaded from Google Fonts). The Buddi name, logo and mascot artwork are not covered by the MIT grant.

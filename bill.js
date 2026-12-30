@@ -115,12 +115,15 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   // "Jhon" and "John" are the same person when only one in Buddi sounds like that.
   function knownName(heard) {
-    const people = state.members.map(member => ({ name:member.display_name.trim() })), exact = people.find(person => same(person.name, heard));
+    const people = [...new Map(state.members.concat(state.directGroup?.members || []).filter(member => member.display_name && !member.is_owner).map(member => [member.display_name.trim().toLowerCase(), { name:member.display_name.trim() }])).values()], exact = people.find(person => same(person.name, heard));
     if (exact) return exact.name;
     const alias = nameAlias(heard);
     if (alias) return alias;
     const near = [...new Set(soundsLike(heard, people).filter(person => nameSound(person.name) === nameSound(heard)).map(person => person.name))];
-    return near.length === 1 ? near[0] : heard;
+    if (near.length === 1) return near[0];
+    // One letter off ("Fon" for "Font") is still that person when nobody else is as close.
+    const close = [...new Set(soundsLike(heard, people).map(person => person.name))];
+    return !near.length && close.length === 1 ? close[0] : heard;
   }
   byId('bill-read').addEventListener('click', async () => {
     const words = byId('bill-words').value.trim(), run = bill.run;
@@ -381,6 +384,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const mine = ['me', 'you', 'yo'].includes(clean.toLowerCase()) || same(clean, state.ownerName || 'me');
       const name = mine ? ME : bill.people.find(other => other !== before && same(other, clean)) || state.members.find(member => same(member.display_name, clean))?.display_name.trim() || clean;
       if (name.toLowerCase() === 'everyone') return renderPeople();
+      // The way it was heard now means this person: next time it is already right.
+      if (name !== ME && state.members.some(member => member.display_name.trim() === name)) rememberAlias(before, name);
       const payer = byId('bill-payer').value;
       bill.people = [...new Set(bill.people.map(person => person === before ? name : person))].filter(person => person !== ME);
       for (const item of bill.items) item.who = [...new Set(item.who.map(person => person === before ? name : person))];
@@ -471,7 +476,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const items = data.items.map(item => ({ name:String(item.n), price:Number(item.p), who:item.w.map(nameOf) }));
       if (items.some(item => item.who.includes(''))) return null;
       const shares = billShares(items, data.tax, data.tip), expected = new Map([[ME, tx.mine], ...tx.splits.map(split => [nameOf(split.group_member_id), Number(split.share_amount)])]);
-      return shares.length === expected.size && shares.every(share => Math.abs((expected.get(share.who) ?? -1) - share.total) < 0.005) ? { tx, items, shares, payer:tx.payerMemberId ? tx.payerName : ME, tax:Number(data.tax) || 0, tip:Number(data.tip) || 0, extraName:extraName(data.tax, data.tip) } : null;
+      const unchanged = shares.length === expected.size && shares.every(share => Math.abs((expected.get(share.who) ?? -1) - share.total) < 0.005);
+      // Edited after splitting: the parts for each friend are no longer reliable, but the picture of the split as made can still be shared.
+      return { tx, items, shares, payer:tx.payerMemberId ? tx.payerName : ME, tax:Number(data.tax) || 0, tip:Number(data.tip) || 0, extraName:extraName(data.tax, data.tip), edited:!unchanged };
     } catch { return null; }
   }
   function partText(saved, share) {
@@ -570,6 +577,8 @@ document.addEventListener('DOMContentLoaded', () => {
     byId('bill-share-send').classList.toggle('hidden', !direct);
     byId('bill-share-copy').classList.toggle('hidden', !window.ClipboardItem || !navigator.clipboard?.write);
     byId('bill-share-copy').textContent = 'Copy picture'; fail('bill-share-error', '');
+    byId('bill-share-confirm').classList.toggle('hidden', from !== 'review');
+    byId('bill-share-back').textContent = from === 'review' ? 'Back to edit' : from === 'edited' ? 'Close' : 'Back';
     step('share');
   }
   byId('bill-share-open').addEventListener('click', () => {
@@ -582,7 +591,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const { tx, items, shares, payer, tax, tip } = bill.parts.saved;
     openShare('done', { title:tx.title, date:tx.date, currency:tx.currency, total:tx.amount, payer, shares, items, tax, tip });
   });
-  byId('bill-share-back').addEventListener('click', () => step(bill.picture.from));
+  byId('bill-share-back').addEventListener('click', () => { if (bill.picture.from === 'edited') hide(); else step(bill.picture.from); });
+  // Sharing first must never get in the way of saving: the bill is still here, and can be saved from the picture.
+  byId('bill-share-confirm').addEventListener('click', () => { step('review'); byId('bill-review').requestSubmit(); });
   byId('bill-share-send').addEventListener('click', async () => {
     try { await navigator.share({ files:[bill.picture.file] }); }
     catch (error) { if (error.name !== 'AbortError') fail('bill-share-error', 'This device could not share it. Copy or download the picture instead.'); }
@@ -603,7 +614,16 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   const baseOpen = openModal;
   openModal = function () { byId('bill-saved').classList.add('hidden'); return baseOpen.apply(this, arguments); };
-  byId('bill-saved').addEventListener('click', () => { const saved = savedBill(state.transactions.find(tx => tx.id === byId('bill-saved').dataset.id)); if (saved) { closeModal(); showParts(saved); } });
+  byId('bill-saved').addEventListener('click', () => {
+    const saved = savedBill(state.transactions.find(tx => tx.id === byId('bill-saved').dataset.id));
+    if (!saved) return;
+    closeModal();
+    if (!saved.edited) return showParts(saved);
+    const { tx, items, shares, payer, tax, tip } = saved;
+    bill.parts = { saved, others:[] }; show();
+    openShare('edited', { title:tx.title, date:tx.date, currency:tx.currency, total:shares.reduce((sum, share) => sum + cents(share.total), 0) / 100, payer, shares, items, tax, tip });
+    fail('bill-share-error', 'The amounts of this expense were changed after the bill was split. This picture shows the split as it was made.');
+  });
   window.showBillLines = async (itemId, share, currency) => {
     const box = byId('shared-item-lines');
     box.innerHTML = ''; box.dataset.item = itemId;

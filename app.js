@@ -973,7 +973,7 @@ async function compactReceiptImage(file) {
   const bitmap = await createImageBitmap(file);
   try {
     const maxSide = Math.max(bitmap.width, bitmap.height);
-    let scale = Math.min(1, 1800 / maxSide);
+    let scale = Math.min(1, 1500 / maxSide);
     for (let attempt = 0; attempt < 2; attempt++) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -4628,6 +4628,20 @@ function applyAiDraft(draft) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(draft.date || '')) fillByAi('date', draft.date, filled, 'date');
   const category = [...document.getElementById('category').options].find(option => option.value === draft.category || option.text === draft.category);
   if (category) fillByAi('category', category.value, filled, 'category');
+  if (draft.transactionType === 'income') {
+    // "BCP salary" is the source Salary, said with the name of the place. An existing source named inside the words wins over a new one.
+    const said = String(draft.incomeSource || '').trim(), key = text => spokenWords(text), names = categoryNames('income');
+    const inside = text => names.filter(name => (' ' + key(text) + ' ').includes(' ' + key(name) + ' ')).sort((a, b) => b.length - a.length)[0];
+    const known = said ? names.find(name => key(name) === key(said)) || inside(said) : '';
+    const spokenSource = known || (said ? '' : inside(draft.transcript || ''));
+    const source = spokenSource || said;
+    // The source word is not repeated in the note: "BCP salary" becomes the note "BCP".
+    if (known || spokenSource) {
+      const rest = String(draft.description || '').split(/\s+/).filter(word => key(word) !== key(known || spokenSource)).join(' ').trim();
+      if (rest && rest !== draft.description) fillByAi('description', rest, filled, 'description');
+    }
+    if (source) { refreshIncomeCategoryOptions(source); fillByAi('income-category', source, filled, 'income source'); }
+  }
 
   if (draft.transactionType !== 'transfer') {
     const known = isCurrencyCode(draft.currency);
@@ -4717,7 +4731,7 @@ async function requestAiDraft(payload) {
   try {
     let waiting;
     const result = await Promise.race([
-      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday() } }),
+      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday(), sources: categoryNames('income') } }),
       new Promise((_, reject) => { waiting = setTimeout(() => reject(new Error('The AI took more than ' + AI_WAIT_SECONDS + ' seconds to answer.')), AI_WAIT_SECONDS * 1000); }),
     ]).finally(() => clearTimeout(waiting));
     if (result.error) {

@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../styles.css?v=20261228-fixes" />
+    <link rel="stylesheet" href="../styles.css?v=20261229-source" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -243,7 +243,7 @@
           <div class="modal-actions"><button type="button" class="secondary-button" id="bill-share-open">Share</button><button type="submit" class="primary-button" id="bill-save">Save</button></div>
         </form>
         <div class="hidden" id="bill-done"><p class="shared-note" id="bill-done-note"></p><div id="bill-parts"></div><div class="modal-actions"><button type="button" class="secondary-button" id="bill-share-saved">Share</button><button type="button" class="primary-button" id="bill-finish">Done</button></div></div>
-        <div class="hidden" id="bill-share"><p class="shared-note">Everyone who gets this picture sees what each person had. Buddi sends nothing on its own.</p><img class="bill-picture" id="bill-picture" alt="" /><div class="form-error hidden" id="bill-share-error" role="alert"></div><div class="modal-actions"><button type="button" class="cancel-button" id="bill-share-back">Back</button><button type="button" class="secondary-button" id="bill-share-copy">Copy picture</button><button type="button" class="secondary-button" id="bill-share-save">Download</button><button type="button" class="primary-button" id="bill-share-send">Share</button></div></div>
+        <div class="hidden" id="bill-share"><p class="shared-note">Everyone who gets this picture sees what each person had. Buddi sends nothing on its own.</p><img class="bill-picture" id="bill-picture" alt="" /><div class="form-error hidden" id="bill-share-error" role="alert"></div><div class="modal-actions"><button type="button" class="cancel-button" id="bill-share-back">Back</button><button type="button" class="primary-button hidden" id="bill-share-confirm">Save bill</button><button type="button" class="secondary-button" id="bill-share-copy">Copy picture</button><button type="button" class="secondary-button" id="bill-share-save">Download</button><button type="button" class="primary-button" id="bill-share-send">Share</button></div></div>
       </div>
     </div>
     <div class="modal-backdrop hidden" id="news-modal" role="dialog" aria-modal="true" aria-labelledby="news-title"><div class="modal-card"><div class="modal-head"><div><h2 id="news-title">Notifications</h2></div><button type="button" class="close-button" id="news-close" aria-label="Close">×</button></div><button type="button" class="news-waiting hidden" id="news-waiting"></button><ul class="news-list" id="news-list"></ul><button type="button" class="text-link hidden" id="news-read">Mark all as read</button></div></div>
@@ -377,18 +377,18 @@
       </div>
     </div>
     <script src="../assets/vendor/supabase-2.121.0.js"></script>
-    <script src="../supabase-client.js?v=20261228-fixes"></script>
+    <script src="../supabase-client.js?v=20261229-source"></script>
     <script src="../importer.local.js" onerror="this.remove()"></script>
-    <script src="../icons.js?v=20261228-fixes"></script>
-    <script src="../app.js?v=20261228-fixes"></script>
-    <script src="../split.js?v=20261228-fixes"></script>
-    <script src="../google-login.js?v=20261228-fixes"></script>
-    <script src="../features.js?v=20261228-fixes"></script>
-    <script src="../connections.js?v=20261228-fixes"></script>
-    <script src="../bill.js?v=20261228-fixes"></script>
-    <script src="../dashboard.js?v=20261228-fixes"></script>
-    <script src="../trips.js?v=20261228-fixes"></script>
-    <script src="../entry-ui.js?v=20261228-fixes"></script>
+    <script src="../icons.js?v=20261229-source"></script>
+    <script src="../app.js?v=20261229-source"></script>
+    <script src="../split.js?v=20261229-source"></script>
+    <script src="../google-login.js?v=20261229-source"></script>
+    <script src="../features.js?v=20261229-source"></script>
+    <script src="../connections.js?v=20261229-source"></script>
+    <script src="../bill.js?v=20261229-source"></script>
+    <script src="../dashboard.js?v=20261229-source"></script>
+    <script src="../trips.js?v=20261229-source"></script>
+    <script src="../entry-ui.js?v=20261229-source"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('../sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

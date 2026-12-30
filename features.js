@@ -2238,3 +2238,57 @@
   renderGreeting();
   if (state.user && state.accounts.length) { syncCategoryOptions(); renderDailyBudget(); renderDailyBoard(); renderFriends(); renderLegend(); renderExchange(); renderInsights(); renderSubscriptions(); }
 })();
+
+/* ---------- Learning from what the person changes after the AI filled a form ---------- */
+// The AI fills fields. When the person changes one before saving, Buddi keeps "when I said X, the AI wrote Y, I wanted Z".
+// The next phrase that sounds the same is filled with Z at once, and the lessons also go to the AI so it can generalise.
+(function () {
+  const LEARN_FIELDS = { description:'description', category:'category', 'income-category':'income-category', account:'account' };
+  const MAX_LESSONS = 40;
+  // Amounts and dates change from phrase to phrase; the words around them are what repeats.
+  const words = text => new Set(spokenWords(text).split(' ').filter(word => word.length > 1 && !/\d/.test(word)));
+  const likeness = (a, b) => { const left = words(a), right = words(b); if (left.size < 3 || right.size < 3) return 0; let both = 0; for (const word of left) if (right.has(word)) both += 1; return both >= 3 ? both / Math.min(left.size, right.size) : 0; };
+  const shown = (id, value) => { const field = document.getElementById(id); if (!field) return ''; if (field.tagName === 'SELECT') return [...field.options].find(option => option.value === value)?.text.trim() || ''; return String(value || '').trim(); };
+  const valueOf = id => String(document.getElementById(id)?.value || '').trim();
+  let fill = null; // { said, type, values } of the draft the person is looking at
+
+  const baseApply = applyAiDraft;
+  applyAiDraft = function (draft) {
+    const filled = baseApply.apply(this, arguments);
+    const said = String(draft?.transcript || '').trim();
+    if (said.length < 4) { fill = null; return filled; }
+    // What was learned is applied only where the AI wrote what it wrote last time.
+    const lessons = [...(state.prefs.aiLessons || [])].reverse(), done = new Set();
+    for (const lesson of lessons) {
+      if (done.has(lesson.field) || !LEARN_FIELDS[lesson.field] || likeness(said, lesson.said) < 0.6) continue;
+      const field = document.getElementById(lesson.field);
+      if (!field || shown(lesson.field, field.value).toLowerCase() !== String(lesson.ai).toLowerCase()) continue;
+      if (lesson.field === 'income-category' && typeof refreshIncomeCategoryOptions === 'function') refreshIncomeCategoryOptions(lesson.user);
+      const wanted = field.tagName === 'SELECT' ? [...field.options].find(option => option.text.trim().toLowerCase() === String(lesson.user).toLowerCase() || option.value.toLowerCase() === String(lesson.user).toLowerCase())?.value : lesson.user;
+      if (wanted === undefined || wanted === '') continue;
+      done.add(lesson.field); fillByAi(lesson.field, wanted, filled, 'learned from you: ' + lesson.field.replace('-category', ' source'));
+    }
+    const values = {};
+    for (const id of Object.keys(LEARN_FIELDS)) values[id] = shown(id, valueOf(id));
+    fill = { said, values };
+    return filled;
+  };
+
+  // Only a field the AI filled and the person then changed becomes a lesson. A new phrase for the same field replaces the older one.
+  document.getElementById('expense-form')?.addEventListener('submit', () => {
+    if (!fill) return;
+    const kept = (state.prefs.aiLessons || []).slice();
+    let changed = false;
+    for (const id of Object.keys(LEARN_FIELDS)) {
+      const before = fill.values[id], now = shown(id, valueOf(id));
+      if (!before || !now || before === now || document.getElementById(id)?.closest('.hidden')) continue;
+      const at = kept.findIndex(lesson => lesson.field === id && likeness(lesson.said, fill.said) >= 0.9);
+      const lesson = { said:fill.said.slice(0, 200), field:id, ai:before.slice(0, 80), user:now.slice(0, 80), at:Date.now() };
+      if (at >= 0) kept.splice(at, 1);
+      kept.push(lesson); changed = true;
+    }
+    fill = null;
+    if (changed) savePreferences({ aiLessons:kept.slice(-MAX_LESSONS) });
+  }, true);
+  document.getElementById('expense-form')?.addEventListener('reset', () => { fill = null; });
+})();

@@ -4731,7 +4731,7 @@ async function requestAiDraft(payload) {
   try {
     let waiting;
     const result = await Promise.race([
-      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday(), sources: categoryNames('income') } }),
+      db.functions.invoke('parse-transaction', { body: { ...payload, today: localToday(), sources: categoryNames('income'), lessons: (state.prefs.aiLessons || []).slice(-20).map(({ said, field, ai, user }) => ({ said, field, ai, user })) } }),
       new Promise((_, reject) => { waiting = setTimeout(() => reject(new Error('The AI took more than ' + AI_WAIT_SECONDS + ' seconds to answer.')), AI_WAIT_SECONDS * 1000); }),
     ]).finally(() => clearTimeout(waiting));
     if (result.error) {

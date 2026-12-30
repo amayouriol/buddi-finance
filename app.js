@@ -4629,11 +4629,17 @@ function applyAiDraft(draft) {
   const category = [...document.getElementById('category').options].find(option => option.value === draft.category || option.text === draft.category);
   if (category) fillByAi('category', category.value, filled, 'category');
   if (draft.transactionType === 'income') {
-    // The source is what the person said ("BCP salary"); an existing one with the same words wins, otherwise it becomes a new source.
-    const said = String(draft.incomeSource || '').trim();
-    const key = text => spokenWords(text);
-    const known = said ? categoryNames('income').find(name => key(name) === key(said)) : '';
-    const source = known || said;
+    // "BCP salary" is the source Salary, said with the name of the place. An existing source named inside the words wins over a new one.
+    const said = String(draft.incomeSource || '').trim(), key = text => spokenWords(text), names = categoryNames('income');
+    const inside = text => names.filter(name => (' ' + key(text) + ' ').includes(' ' + key(name) + ' ')).sort((a, b) => b.length - a.length)[0];
+    const known = said ? names.find(name => key(name) === key(said)) || inside(said) : '';
+    const spokenSource = known || (said ? '' : inside(draft.transcript || ''));
+    const source = spokenSource || said;
+    // The source word is not repeated in the note: "BCP salary" becomes the note "BCP".
+    if (known || spokenSource) {
+      const rest = String(draft.description || '').split(/\s+/).filter(word => key(word) !== key(known || spokenSource)).join(' ').trim();
+      if (rest && rest !== draft.description) fillByAi('description', rest, filled, 'description');
+    }
     if (source) { refreshIncomeCategoryOptions(source); fillByAi('income-category', source, filled, 'income source'); }
   }
 

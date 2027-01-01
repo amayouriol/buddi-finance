@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="../styles.css?v=20270101-group-types" />
+    <link rel="stylesheet" href="../styles.css?v=20270101-group-editor" />
   </head>
   <body>
     <section class="auth-gate" id="auth-gate" aria-live="polite">
@@ -309,12 +309,21 @@
     <div class="modal-backdrop hidden" id="remove-group-modal" role="alertdialog" aria-modal="true" aria-labelledby="remove-group-title" aria-describedby="remove-group-text">
       <div class="modal-card"><h2 id="remove-group-title"></h2><p id="remove-group-text"></p><label class="field-label" id="remove-group-field">Move its accounts to<select id="remove-group-target"></select></label><div class="modal-actions"><button type="button" class="cancel-button" id="remove-group-cancel">Cancel</button><button type="button" class="primary-button settings-danger" id="remove-group-confirm">Delete group</button></div></div>
     </div>
+    <div class="modal-backdrop hidden" id="group-edit-modal" role="dialog" aria-modal="true" aria-labelledby="group-edit-title">
+      <div class="modal-card"><div class="modal-head"><div><h2 id="group-edit-title">New account group</h2><p>Pick the type first. The name starts as the type, and you can rename it.</p></div></div>
+        <form id="group-edit-form">
+          <label class="field-label">Type<select id="group-edit-type"></select><small class="field-hint">A Credit card group gets statements and payment reminders.</small></label>
+          <label class="field-label">Name<input id="group-edit-name" maxlength="40" placeholder="e.g. Bank Accounts USA" required /></label>
+          <div class="form-error hidden" id="group-edit-error"></div>
+          <div class="modal-actions"><button type="button" class="cancel-button" id="group-edit-cancel">Cancel</button><button type="submit" class="primary-button">Save</button></div>
+        </form>
+      </div>
+    </div>
     <div class="modal-backdrop hidden" id="account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
       <div class="modal-card"><div class="modal-head"><div><h2 id="account-modal-title">Add an account</h2><p>Track a cash wallet, bank account, or card balance.</p></div><button class="close-button" id="close-account-modal" aria-label="Close">×</button></div>
         <form id="account-form">
           <label class="field-label">Account name<input id="new-account-name" name="name" placeholder="e.g. Checking" required /></label>
-          <label class="field-label">Account group<input id="new-account-group" name="group_name" list="account-group-options" placeholder="e.g. Banks, Cash, Savings" /><datalist id="account-group-options"></datalist><small class="field-hint">Pick a type (Cash, Credit card, Savings…) or type a name of your own, such as Bank Accounts USA.</small></label>
-          <label class="field-label">Group type<select id="new-account-group-type"></select><small class="field-hint">A Credit card group gets statements and payment reminders.</small></label>
+          <label class="field-label">Account group<select id="new-account-group" name="group_name"></select><small class="field-hint">Choose where this account lives. Use “New group…” to add one.</small></label>
           <label class="split-offer hidden" id="split-offer"><input type="checkbox" id="split-currencies" /><span><b>Keep each currency in its own group</b><small>Your accounts go into Dollars and Soles. You can rename or change the groups later.</small></span></label>
           <div class="form-row"><label class="field-label">Currency<select id="new-account-currency" name="currency"><option value="USD">USD · US Dollar</option><option value="PEN">PEN · Peruvian Sol</option></select></label><label class="field-label">Starting balance<input id="new-account-balance" name="balance" type="number" step="0.01" placeholder="0.00" value="0" required /></label></div><small class="field-hint account-currency-help" id="account-currency-help">Changing the currency affects how this account's balance is shown. It can't change after transactions are recorded.</small>
           <div class="form-error hidden" id="account-form-error"></div>
@@ -380,18 +389,18 @@
       </div>
     </div>
     <script src="../assets/vendor/supabase-2.121.0.js"></script>
-    <script src="../supabase-client.js?v=20270101-group-types"></script>
+    <script src="../supabase-client.js?v=20270101-group-editor"></script>
     <script src="../importer.local.js" onerror="this.remove()"></script>
-    <script src="../icons.js?v=20270101-group-types"></script>
-    <script src="../app.js?v=20270101-group-types"></script>
-    <script src="../split.js?v=20270101-group-types"></script>
-    <script src="../google-login.js?v=20270101-group-types"></script>
-    <script src="../features.js?v=20270101-group-types"></script>
-    <script src="../connections.js?v=20270101-group-types"></script>
-    <script src="../bill.js?v=20270101-group-types"></script>
-    <script src="../dashboard.js?v=20270101-group-types"></script>
-    <script src="../trips.js?v=20270101-group-types"></script>
-    <script src="../entry-ui.js?v=20270101-group-types"></script>
+    <script src="../icons.js?v=20270101-group-editor"></script>
+    <script src="../app.js?v=20270101-group-editor"></script>
+    <script src="../split.js?v=20270101-group-editor"></script>
+    <script src="../google-login.js?v=20270101-group-editor"></script>
+    <script src="../features.js?v=20270101-group-editor"></script>
+    <script src="../connections.js?v=20270101-group-editor"></script>
+    <script src="../bill.js?v=20270101-group-editor"></script>
+    <script src="../dashboard.js?v=20270101-group-editor"></script>
+    <script src="../trips.js?v=20270101-group-editor"></script>
+    <script src="../entry-ui.js?v=20270101-group-editor"></script>
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => navigator.serviceWorker.register('../sw.js').catch(error => console.warn('Buddi offline shell is unavailable:', error)));

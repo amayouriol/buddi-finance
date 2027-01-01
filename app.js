@@ -426,8 +426,7 @@ function renderAccounts() {
     const together = groupSummary.mixed ? '<small class="account-approx-total" title="' + esc(approxTitle(groupSummary)) + '">' + approxUsdLabel(groupSummary) + '</small>' : '';
     return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + (groupTypeOf(groupName) === 'credit' && !defaultGroupType(groupName) ? ' <small class="group-type-tag">Credit card</small>' : '') + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
   }).join('');
-  document.getElementById('account-group-options').innerHTML = [...new Set(groups.map(([groupName]) => groupName).concat(GROUP_TYPES.map(type => type.label)))].map(groupName => '<option value="' + esc(groupName) + '"></option>').join('');
-  document.getElementById('account').innerHTML = state.accounts.map(account =>
+    document.getElementById('account').innerHTML = state.accounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
   document.getElementById('fee-account').innerHTML = state.accounts.map(account =>
@@ -519,6 +518,28 @@ function cardStatement(members, cycle, today = todayIso()) {
   });
   return { closing, previous, cut, previousCut, due, lines, overdue:due < today && lines.some(line => line.toPay > 0.004) };
 }
+// Opens a transfer into the card with the amount that is due already filled in. The account it is paid from is the one with most money in that currency, and can be changed.
+function openCardPayment(cardId, amount) {
+  const card = accountFor(cardId);
+  if (!card) return;
+  const sameCard = accountClusterKey(card);
+  const others = state.accounts.filter(account => account.id !== card.id && accountClusterKey(account) !== sameCard);
+  // The account most often used to pay this card; with no payments yet, the one with most money in the card's currency.
+  const cardIds = new Set(state.accounts.concat(state.archivedAccounts).filter(account => accountClusterKey(account) === sameCard).map(account => account.id));
+  const paidFrom = new Map();
+  for (const tx of state.transactions) if (tx.kind === 'transfer' && cardIds.has(tx.destinationAccountId) && tx.status !== 'draft') paidFrom.set(tx.sourceAccountId, (paidFrom.get(tx.sourceAccountId) || 0) + 1);
+  const payers = others.filter(account => account.currency === card.currency && groupTypeOf(accountGroupName(account)) !== 'credit')
+    .sort((a, b) => (paidFrom.get(b.id) || 0) - (paidFrom.get(a.id) || 0) || accountBalance(b) - accountBalance(a));
+  const source = payers[0] || others.find(account => account.currency === card.currency) || others[0];
+  if (!source) { showToast('Add another account to pay this card from.'); return; }
+  openModal('transfer');
+  document.getElementById('source-account').value = source.id;
+  updateTransferDestinationOptions();
+  document.getElementById('destination-account').value = card.id;
+  document.getElementById('amount').value = Number(amount).toFixed(2);
+  document.getElementById('description').value = 'Payment: ' + card.name;
+  syncReceivedAmount();
+}
 function clusterByKey(key) { const accounts = state.accounts.concat(state.archivedAccounts).filter(account => accountClusterKey(account) === key); return accounts.length ? clusterAccounts(accounts)[0] : null; }
 let accountDetailKey = '', accountDetailRange = 'open', accountDetailShown = 100;
 function openAccountDetail(accountId) {
@@ -550,7 +571,7 @@ function renderAccountDetail() {
   else {
     const field = (id, label, value) => '<label class="field-label">' + label + '<select id="' + id + '">' + Array.from({ length:31 }, (_, index) => '<option value="' + (index + 1) + '"' + (Number(value) === index + 1 ? ' selected' : '') + '>' + (index + 1) + '</option>').join('') + '</select></label>';
     const setup = '<form class="card-cycle-form" id="card-cycle-form"><div class="form-row">' + field('card-close-day', 'Statement closes on day', saved.close || 25) + field('card-due-day', 'Payment due on day', saved.due || 10) + '</div><button type="submit" class="secondary-button">' + (cycle ? 'Save dates' : 'Save and show the amount to pay') + '</button></form>';
-    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>To pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement</small>' + money(line.statement, line.currency) + '</span><span><small>Paid since</small>' + money(line.paid, line.currency) + '</span><span><small>Total owed now</small>' + money(line.owedNow, line.currency) + '</span></div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details></section>';
+    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>To pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement</small>' + money(line.statement, line.currency) + '</span><span><small>Paid since</small>' + money(line.paid, line.currency) + '</span><span><small>Total owed now</small>' + money(line.owedNow, line.currency) + '</span>' + (line.toPay > 0.004 ? '<button type="button" class="primary-button card-pay-button" data-pay-card="' + esc(line.account.id) + '" data-pay-amount="' + line.toPay.toFixed(2) + '">Pay ' + money(line.toPay, line.currency) + '</button>' : '') + '</div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details></section>';
   }
   const tabs = statement ? '<div class="account-detail-tabs" role="tablist">' + [['open', 'Since closing'], ['last', 'Last statement'], ['all', 'All']].map(([value, label]) => '<button type="button" role="tab" aria-selected="' + (range === value) + '" data-account-range="' + value + '">' + label + '</button>').join('') + '</div>' : '';
   const shown = rows.slice(0, accountDetailShown);
@@ -639,41 +660,61 @@ function ensureAccountGroup(name) {
   return clean;
 }
 
-async function createAccountGroup() {
-  const name = window.prompt('Name this account group (for example, Prepaid wallets):');
-  if (name === null) return;
-  const clean = name.trim();
-  if (!clean) { showToast('Enter a group name.'); return; }
-  if (accountLayout().groups.some(group => group.toLowerCase() === clean.toLowerCase())) { showToast('That account group already exists.'); return; }
-  try {
-    await ensureAccountGroup(clean);
-    renderAccounts();
-    showToast(clean + ' group created. Drag accounts into it.');
-  } catch (error) { showToast(error.message || 'Could not create this account group.'); }
+// One small form for a group: pick the type first, then the name, which starts as the type and can be changed.
+let groupEditor = null;
+function openGroupEditor(mode, groupName = '', onDone = null) {
+  const type = groupName ? groupTypeOf(groupName) : 'accounts';
+  groupEditor = { mode, groupName, onDone, nameTouched:Boolean(groupName) && groupName.toLowerCase() !== (GROUP_TYPES.find(item => item.id === type)?.label || '').toLowerCase() };
+  document.getElementById('group-edit-title').textContent = mode === 'edit' ? 'Edit account group' : 'New account group';
+  const select = document.getElementById('group-edit-type');
+  select.innerHTML = GROUP_TYPES.map(item => '<option value="' + item.id + '">' + esc(item.label) + '</option>').join('');
+  select.value = type;
+  document.getElementById('group-edit-name').value = groupName || GROUP_TYPES.find(item => item.id === type).label;
+  document.getElementById('group-edit-error').classList.add('hidden');
+  document.getElementById('group-edit-modal').classList.remove('hidden');
+  setTimeout(() => document.getElementById('group-edit-name').select(), 60);
 }
+function closeGroupEditor() { document.getElementById('group-edit-modal').classList.add('hidden'); groupEditor = null; }
+async function saveGroupEditor(event) {
+  event.preventDefault();
+  if (!groupEditor) return;
+  const { mode, groupName, onDone } = groupEditor, errorBox = document.getElementById('group-edit-error');
+  const clean = document.getElementById('group-edit-name').value.trim(), type = document.getElementById('group-edit-type').value;
+  const fail = message => { errorBox.textContent = message; errorBox.classList.remove('hidden'); };
+  if (!clean) return fail('Enter a name for the group.');
+  const same = name => name.toLowerCase() === groupName.toLowerCase();
+  if (accountLayout().groups.some(group => (mode === 'create' || !same(group)) && group.toLowerCase() === clean.toLowerCase())) return fail('You already have a group called ' + clean + '.');
+  try {
+    if (mode === 'create') {
+      const created = ensureAccountGroup(clean);
+      const layout = accountLayout(); layout.groupTypes[created.toLowerCase()] = type; saveAccountLayout(layout);
+      closeGroupEditor(); renderAccounts(); showToast(created + ' group created.');
+      onDone?.(created);
+      return;
+    }
+    if (clean !== groupName) {
+      const ids = state.accounts.concat(state.archivedAccounts).filter(account => same(accountGroupName(account))).map(account => account.id);
+      if (ids.length) {
+        const result = await db.from('accounts').update({ group_name:clean }).in('id', ids);
+        if (result.error) return fail('Could not rename the group: ' + result.error.message);
+      }
+    }
+    const layout = accountLayout();
+    layout.groups = layout.groups.map(group => same(group) ? clean : group);
+    delete layout.groupTypes[groupName.toLowerCase()];
+    layout.groupTypes[clean.toLowerCase()] = type;
+    saveAccountLayout(layout);
+    if (clean !== groupName && collapsedAccountGroups.delete(groupName)) { collapsedAccountGroups.add(clean); localStorage.setItem('buddi-collapsed-account-groups', JSON.stringify([...collapsedAccountGroups])); }
+    closeGroupEditor();
+    await loadWorkspaceData();
+    renderAll();
+    showToast(clean !== groupName ? 'The group is now called ' + clean + '.' : 'Group saved.');
+  } catch (error) { fail(error.message || 'Could not save this group.'); }
+}
+const createAccountGroup = () => openGroupEditor('create');
 
 // The accounts stay in the group, in the same order: only the name changes, also for archived ones.
-async function renameAccountGroup(groupName) {
-  const answer = window.prompt('New name for the group ' + groupName + ':', groupName);
-  if (answer === null) return;
-  const clean = answer.trim(), same = name => name.toLowerCase() === groupName.toLowerCase();
-  if (!clean) { showToast('Enter a group name.'); return; }
-  if (clean === groupName) return;
-  if (accountLayout().groups.some(group => !same(group) && group.toLowerCase() === clean.toLowerCase())) { showToast('You already have a group called ' + clean + '. Drag the accounts into it instead.'); return; }
-  const ids = state.accounts.concat(state.archivedAccounts).filter(account => same(accountGroupName(account))).map(account => account.id);
-  if (ids.length) {
-    const result = await db.from('accounts').update({ group_name:clean }).in('id', ids);
-    if (result.error) { showToast('Could not rename the group: ' + result.error.message); return; }
-  }
-  const layout = accountLayout(), keptType = groupTypeOf(groupName);
-  layout.groups = layout.groups.map(group => same(group) ? clean : group);
-  if (!defaultGroupType(clean)) layout.groupTypes[clean.toLowerCase()] = keptType;
-  saveAccountLayout(layout);
-  if (collapsedAccountGroups.delete(groupName)) { collapsedAccountGroups.add(clean); localStorage.setItem('buddi-collapsed-account-groups', JSON.stringify([...collapsedAccountGroups])); }
-  await loadWorkspaceData();
-  renderAll();
-  showToast('The group is now called ' + clean + '.');
-}
+const renameAccountGroup = groupName => openGroupEditor('edit', groupName);
 
 /* ---------- Delete a group: its accounts move to another one first ---------- */
 let removingGroup = null;
@@ -3200,8 +3241,7 @@ function openAccountModal(account = null) {
   document.getElementById('archive-account').textContent = account && !accountMovements(account.id) ? 'Delete account' : 'Archive account';
   document.getElementById('new-account-balance').value = account ? Number(account.opening_balance).toFixed(2) : '0.00';
   document.getElementById('new-account-name').value = account?.name || '';
-  document.getElementById('new-account-group').value = account?.group_name || 'Other';
-  syncGroupType(true);
+  fillAccountGroupSelect(account?.group_name || 'Other');
   document.getElementById('new-account-currency').value = account?.currency || 'USD';
   const hasHistory = account && state.transactions.some(tx => tx.accountId === account.id || tx.sourceAccountId === account.id || tx.destinationAccountId === account.id);
   document.getElementById('new-account-currency').disabled = Boolean(hasHistory);
@@ -3222,14 +3262,13 @@ function closeAccountModal() {
   document.getElementById('account-form-error').classList.add('hidden');
   state.editingAccountId = null;
 }
-// The type follows the group name: a name that is already a type (Cash, Credit card…) sets it, and a name of your own keeps the type chosen for it.
-function syncGroupType(fromName) {
-  const name = document.getElementById('new-account-group').value.trim() || 'Other', select = document.getElementById('new-account-group-type');
-  if (!select.options.length) select.innerHTML = GROUP_TYPES.map(type => '<option value="' + type.id + '">' + esc(type.label) + '</option>').join('');
-  if (fromName) select.value = groupTypeOf(name);
-  const fixed = Boolean(defaultGroupType(name));
-  if (fixed) select.value = defaultGroupType(name);
-  select.disabled = fixed;
+// The account form only picks a group; creating or changing a group is done in the group form.
+function fillAccountGroupSelect(selected) {
+  const select = document.getElementById('new-account-group'), names = [...accountLayout().groups];
+  for (const name of ['Other', selected]) if (name && !names.some(group => group.toLowerCase() === name.toLowerCase())) names.push(name);
+  select.innerHTML = names.map(name => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join('') + '<option value="__new__">＋ New group…</option>';
+  select.value = names.find(name => name.toLowerCase() === String(selected || 'Other').toLowerCase()) || names[0];
+  select.dataset.previous = select.value;
 }
 async function saveAccount(event) {
   event.preventDefault();
@@ -3251,7 +3290,6 @@ async function saveAccount(event) {
   try {
     const splitting = !existing && canSplitByCurrency() && document.getElementById('split-currencies').checked;
     const canonicalGroupName = ensureAccountGroup(splitting ? currencyGroupName(currency) : groupName);
-    if (!splitting && !defaultGroupType(canonicalGroupName)) { const layout = accountLayout(); layout.groupTypes[canonicalGroupName.toLowerCase()] = document.getElementById('new-account-group-type').value; saveAccountLayout(layout); }
     const result = existing
       ? await db.from('accounts').update({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).eq('id', existing.id).select('id').single()
       : await db.from('accounts').insert({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).select('id').single();
@@ -4022,7 +4060,20 @@ document.getElementById('archived-accounts').addEventListener('click', async eve
   catch (error) { button.disabled = false; showToast(error.message || 'Could not reactivate this account.'); }
 });
 document.getElementById('create-account-group').addEventListener('click', createAccountGroup);
-document.getElementById('new-account-group').addEventListener('input', () => syncGroupType(true));
+document.getElementById('new-account-group').addEventListener('change', event => {
+  const select = event.target;
+  if (select.value !== '__new__') { select.dataset.previous = select.value; return; }
+  select.value = select.dataset.previous || 'Other';
+  openGroupEditor('create', '', created => { fillAccountGroupSelect(created); });
+});
+document.getElementById('group-edit-form').addEventListener('submit', saveGroupEditor);
+document.getElementById('group-edit-cancel').addEventListener('click', closeGroupEditor);
+document.getElementById('group-edit-modal').addEventListener('click', event => { if (event.target.id === 'group-edit-modal') closeGroupEditor(); });
+document.getElementById('group-edit-type').addEventListener('change', event => {
+  if (!groupEditor || groupEditor.nameTouched) return;
+  document.getElementById('group-edit-name').value = GROUP_TYPES.find(item => item.id === event.target.value).label;
+});
+document.getElementById('group-edit-name').addEventListener('input', () => { if (groupEditor) groupEditor.nameTouched = true; });
 document.getElementById('account-page-list').addEventListener('click', event => {
   const groupButton = event.target.closest('[data-toggle-account-group]');
   if (groupButton) {
@@ -4047,6 +4098,8 @@ document.getElementById('account-detail-view').addEventListener('click', event =
   if (event.target.closest('#account-detail-back')) { setView('accounts'); return; }
   const edit = event.target.closest('[data-edit-account]');
   if (edit) { openAccountModal(accountFor(edit.dataset.editAccount)); return; }
+  const pay = event.target.closest('[data-pay-card]');
+  if (pay) { openCardPayment(pay.dataset.payCard, pay.dataset.payAmount); return; }
   const range = event.target.closest('[data-account-range]');
   if (range) { accountDetailRange = range.dataset.accountRange; accountDetailShown = 100; renderAccountDetail(); return; }
   if (event.target.closest('[data-more-account-moves]')) { accountDetailShown += 100; renderAccountDetail(); return; }

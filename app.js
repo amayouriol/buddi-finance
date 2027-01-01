@@ -320,11 +320,26 @@ function accountLayout() {
   const key = 'buddi-account-layout:' + (state.user?.id || 'local');
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '{}');
-    return { key, groups:Array.isArray(saved.groups) ? saved.groups.filter(group => typeof group === 'string' && group.trim()) : [], accountOrder:saved.accountOrder && typeof saved.accountOrder === 'object' ? saved.accountOrder : {} };
-  } catch { return { key, groups:[], accountOrder:{} }; }
+    return { key, groups:Array.isArray(saved.groups) ? saved.groups.filter(group => typeof group === 'string' && group.trim()) : [], accountOrder:saved.accountOrder && typeof saved.accountOrder === 'object' ? saved.accountOrder : {}, groupTypes:saved.groupTypes && typeof saved.groupTypes === 'object' ? saved.groupTypes : {} };
+  } catch { return { key, groups:[], accountOrder:{}, groupTypes:{} }; }
 }
 function saveAccountLayout(layout) {
-  try { localStorage.setItem(layout.key, JSON.stringify({ groups:layout.groups, accountOrder:layout.accountOrder })); } catch {}
+  try { localStorage.setItem(layout.key, JSON.stringify({ groups:layout.groups, accountOrder:layout.accountOrder, groupTypes:layout.groupTypes || {} })); } catch {}
+}
+// The type of a group decides what its accounts are. A credit card group gets statements and payment alerts.
+const GROUP_TYPES = [
+  { id:'cash', label:'Cash' }, { id:'credit', label:'Credit card' }, { id:'accounts', label:'Accounts' }, { id:'savings', label:'Savings' },
+  { id:'investments', label:'Investments' }, { id:'debit', label:'Debit card' }, { id:'prepaid', label:'Top-up / Prepaid' },
+  { id:'overdraft', label:'Overdrafts' }, { id:'loan', label:'Loan' }, { id:'insurance', label:'Insurance' }, { id:'other', label:'Other' }
+];
+const GROUP_TYPE_ALIASES = { card:'credit', 'credit card':'credit', 'debit card':'debit', 'top-up/prepaid':'prepaid', 'top-up / prepaid':'prepaid', 'prepaid card':'prepaid', 'top up':'prepaid', overdraft:'overdraft', overdrafts:'overdraft', others:'other' };
+function defaultGroupType(name) {
+  const key = String(name || '').trim().toLowerCase();
+  return GROUP_TYPE_ALIASES[key] || (GROUP_TYPES.find(type => type.label.toLowerCase() === key || type.id === key)?.id) || '';
+}
+function groupTypeOf(name) {
+  const saved = accountLayout().groupTypes[String(name || '').trim().toLowerCase()];
+  return GROUP_TYPES.some(type => type.id === saved) ? saved : defaultGroupType(name) || 'other';
 }
 function accountGroupName(account) { return String(account.group_name || 'Other').trim() || 'Other'; }
 
@@ -409,9 +424,9 @@ function renderAccounts() {
     const groupSummary = balanceSummary(accounts);
     const groupTotals = accounts.length ? accountColumns(currencies, currency => '<span class="account-group-total"><small>' + (currency === 'USD' ? 'US$' : esc(currency)) + '</small>' + (groupSummary.byCurrency.has(currency) ? '<b' + (groupSummary.byCurrency.get(currency) < -0.004 ? ' class="is-debt"' : '') + '>' + plainAmount(groupSummary.byCurrency.get(currency), currency) + '</b>' : '<b class="account-none">–</b>') + '</span>') : '';
     const together = groupSummary.mixed ? '<small class="account-approx-total" title="' + esc(approxTitle(groupSummary)) + '">' + approxUsdLabel(groupSummary) + '</small>' : '';
-    return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
+    return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + (groupTypeOf(groupName) === 'credit' && !defaultGroupType(groupName) ? ' <small class="group-type-tag">Credit card</small>' : '') + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
   }).join('');
-  document.getElementById('account-group-options').innerHTML = groups.map(([groupName]) => '<option value="' + esc(groupName) + '"></option>').join('');
+  document.getElementById('account-group-options').innerHTML = [...new Set(groups.map(([groupName]) => groupName).concat(GROUP_TYPES.map(type => type.label)))].map(groupName => '<option value="' + esc(groupName) + '"></option>').join('');
   document.getElementById('account').innerHTML = state.accounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
@@ -496,8 +511,8 @@ function accountFlowAfter(account, after) {
 // What the card asks for: what was owed when the statement closed, minus what has been paid since.
 function cardStatement(members, cycle, today = todayIso()) {
   const closing = lastClosingOn(cycle.close, today), previous = lastClosingOn(cycle.close, dayBefore(closing)), due = dueAfter(closing, cycle.due);
-  // A statement covers everything up to and including its closing day.
-  const cut = closing, previousCut = previous;
+  // The closing day itself is not in the statement: what is bought that day goes to the next one.
+  const cut = dayBefore(closing), previousCut = dayBefore(previous);
   const lines = members.map(account => {
     const owedAtClosing = Math.max(0, -accountBalance(account, cut)), flow = accountFlowAfter(account, cut);
     return { account, currency:account.currency, statement:owedAtClosing, paid:flow.inflow, toPay:Math.max(0, owedAtClosing - flow.inflow), spentSince:flow.outflow, owedNow:Math.max(0, -accountBalance(account)) };
@@ -521,7 +536,7 @@ function renderAccountDetail() {
   if (!cluster) { setView('accounts'); accountDetailKey = ''; return; }
   const members = cluster.members, name = cluster.primary.name, groupName = accountGroupName(cluster.primary);
   const archived = members.every(member => !state.accounts.includes(member));
-  const saved = cardCycles()[accountDetailKey], card = Boolean(saved?.card), cycle = card && saved.close && saved.due ? saved : null;
+  const saved = cardCycles()[accountDetailKey] || {}, card = groupTypeOf(groupName) === 'credit', cycle = card && saved.close && saved.due ? saved : null;
   const statement = cycle ? cardStatement(members, cycle) : null;
   const ids = new Set(members.map(member => member.id));
   let rows = state.transactions.filter(tx => ids.has(tx.accountId) || ids.has(tx.sourceAccountId) || ids.has(tx.destinationAccountId));
@@ -531,11 +546,11 @@ function renderAccountDetail() {
   const balances = members.map(member => '<div class="account-detail-balance' + (accountBalance(member) < -0.004 ? ' is-debt' : '') + '"><small>' + esc(member.currency) + '</small><strong>' + money(accountBalance(member), member.currency) + '</strong></div>').join('');
   const longDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' });
   let cardPanel = '';
-  if (!card) cardPanel = '<section class="panel account-detail-card"><h2>Credit card</h2><p class="subtitle">If this account is a credit card, Buddi can track its closing and payment dates and tell you what to pay.</p><button type="button" class="secondary-button" data-make-card>Set up as a credit card</button></section>';
+  if (!card) cardPanel = '';
   else {
     const field = (id, label, value) => '<label class="field-label">' + label + '<select id="' + id + '">' + Array.from({ length:31 }, (_, index) => '<option value="' + (index + 1) + '"' + (Number(value) === index + 1 ? ' selected' : '') + '>' + (index + 1) + '</option>').join('') + '</select></label>';
     const setup = '<form class="card-cycle-form" id="card-cycle-form"><div class="form-row">' + field('card-close-day', 'Statement closes on day', saved.close || 25) + field('card-due-day', 'Payment due on day', saved.due || 10) + '</div><button type="submit" class="secondary-button">' + (cycle ? 'Save dates' : 'Save and show the amount to pay') + '</button></form>';
-    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>To pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement</small>' + money(line.statement, line.currency) + '</span><span><small>Paid since</small>' + money(line.paid, line.currency) + '</span><span><small>Total owed now</small>' + money(line.owedNow, line.currency) + '</span></div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details><button type="button" class="text-link" data-unmake-card>This is not a credit card</button></section>';
+    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>To pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement</small>' + money(line.statement, line.currency) + '</span><span><small>Paid since</small>' + money(line.paid, line.currency) + '</span><span><small>Total owed now</small>' + money(line.owedNow, line.currency) + '</span></div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details></section>';
   }
   const tabs = statement ? '<div class="account-detail-tabs" role="tablist">' + [['open', 'Since closing'], ['last', 'Last statement'], ['all', 'All']].map(([value, label]) => '<button type="button" role="tab" aria-selected="' + (range === value) + '" data-account-range="' + value + '">' + label + '</button>').join('') + '</div>' : '';
   const shown = rows.slice(0, accountDetailShown);
@@ -546,10 +561,10 @@ function renderAccountDetail() {
 // What is due soon on the cards the person set up: shown at the top of Home.
 function cardPaymentAlerts(today = todayIso()) {
   const alerts = [];
-  for (const [key, cycle] of Object.entries(cardCycles())) {
-    if (!cycle?.card || !cycle.close || !cycle.due) continue;
-    const cluster = clusterByKey(key);
-    if (!cluster || !state.accounts.includes(cluster.primary)) continue;
+  const cycles = cardCycles();
+  for (const cluster of clusterAccounts(state.accounts)) {
+    const cycle = cycles[cluster.key];
+    if (groupTypeOf(accountGroupName(cluster.primary)) !== 'credit' || !cycle?.close || !cycle.due) continue;
     const statement = cardStatement(cluster.members.filter(member => state.accounts.includes(member)), cycle, today);
     const owing = statement.lines.filter(line => line.toPay > 0.004);
     if (!owing.length) continue;
@@ -568,7 +583,7 @@ function renderCardAlerts() {
 }
 function accountCardNote(members, groupName, key) {
   const cycle = cardCycles()[key];
-  if (!cycle?.card || !cycle.close || !cycle.due) return '';
+  if (groupTypeOf(groupName) !== 'credit' || !cycle?.close || !cycle.due) return '';
   const statement = cardStatement(members, cycle), owing = statement.lines.filter(line => line.toPay > 0.004);
   return owing.length ? '<small class="account-card-note' + (statement.overdue ? ' is-debt' : '') + '">Pay ' + owing.map(line => money(line.toPay, line.currency)).join(' · ') + ' by ' + dateLabel(statement.due) + '</small>' : '<small class="account-card-note">Nothing to pay from the last statement</small>';
 }
@@ -650,8 +665,9 @@ async function renameAccountGroup(groupName) {
     const result = await db.from('accounts').update({ group_name:clean }).in('id', ids);
     if (result.error) { showToast('Could not rename the group: ' + result.error.message); return; }
   }
-  const layout = accountLayout();
+  const layout = accountLayout(), keptType = groupTypeOf(groupName);
   layout.groups = layout.groups.map(group => same(group) ? clean : group);
+  if (!defaultGroupType(clean)) layout.groupTypes[clean.toLowerCase()] = keptType;
   saveAccountLayout(layout);
   if (collapsedAccountGroups.delete(groupName)) { collapsedAccountGroups.add(clean); localStorage.setItem('buddi-collapsed-account-groups', JSON.stringify([...collapsedAccountGroups])); }
   await loadWorkspaceData();
@@ -3185,6 +3201,7 @@ function openAccountModal(account = null) {
   document.getElementById('new-account-balance').value = account ? Number(account.opening_balance).toFixed(2) : '0.00';
   document.getElementById('new-account-name').value = account?.name || '';
   document.getElementById('new-account-group').value = account?.group_name || 'Other';
+  syncGroupType(true);
   document.getElementById('new-account-currency').value = account?.currency || 'USD';
   const hasHistory = account && state.transactions.some(tx => tx.accountId === account.id || tx.sourceAccountId === account.id || tx.destinationAccountId === account.id);
   document.getElementById('new-account-currency').disabled = Boolean(hasHistory);
@@ -3204,6 +3221,15 @@ function closeAccountModal() {
   document.getElementById('new-account-currency').disabled = false;
   document.getElementById('account-form-error').classList.add('hidden');
   state.editingAccountId = null;
+}
+// The type follows the group name: a name that is already a type (Cash, Credit card…) sets it, and a name of your own keeps the type chosen for it.
+function syncGroupType(fromName) {
+  const name = document.getElementById('new-account-group').value.trim() || 'Other', select = document.getElementById('new-account-group-type');
+  if (!select.options.length) select.innerHTML = GROUP_TYPES.map(type => '<option value="' + type.id + '">' + esc(type.label) + '</option>').join('');
+  if (fromName) select.value = groupTypeOf(name);
+  const fixed = Boolean(defaultGroupType(name));
+  if (fixed) select.value = defaultGroupType(name);
+  select.disabled = fixed;
 }
 async function saveAccount(event) {
   event.preventDefault();
@@ -3225,6 +3251,7 @@ async function saveAccount(event) {
   try {
     const splitting = !existing && canSplitByCurrency() && document.getElementById('split-currencies').checked;
     const canonicalGroupName = ensureAccountGroup(splitting ? currencyGroupName(currency) : groupName);
+    if (!splitting && !defaultGroupType(canonicalGroupName)) { const layout = accountLayout(); layout.groupTypes[canonicalGroupName.toLowerCase()] = document.getElementById('new-account-group-type').value; saveAccountLayout(layout); }
     const result = existing
       ? await db.from('accounts').update({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).eq('id', existing.id).select('id').single()
       : await db.from('accounts').insert({ name, group_name:canonicalGroupName, currency, opening_balance:balance }).select('id').single();
@@ -3995,6 +4022,7 @@ document.getElementById('archived-accounts').addEventListener('click', async eve
   catch (error) { button.disabled = false; showToast(error.message || 'Could not reactivate this account.'); }
 });
 document.getElementById('create-account-group').addEventListener('click', createAccountGroup);
+document.getElementById('new-account-group').addEventListener('input', () => syncGroupType(true));
 document.getElementById('account-page-list').addEventListener('click', event => {
   const groupButton = event.target.closest('[data-toggle-account-group]');
   if (groupButton) {
@@ -4017,8 +4045,6 @@ document.getElementById('account-page-list').addEventListener('click', event => 
 document.getElementById('card-alerts').addEventListener('click', event => { const open = event.target.closest('[data-open-account]'); if (open) openAccountDetail(open.dataset.openAccount); });
 document.getElementById('account-detail-view').addEventListener('click', event => {
   if (event.target.closest('#account-detail-back')) { setView('accounts'); return; }
-  if (event.target.closest('[data-make-card]')) { saveCardCycle(accountDetailKey, { card:true }); renderAccounts(); return; }
-  if (event.target.closest('[data-unmake-card]')) { saveCardCycle(accountDetailKey, null); renderAccounts(); return; }
   const edit = event.target.closest('[data-edit-account]');
   if (edit) { openAccountModal(accountFor(edit.dataset.editAccount)); return; }
   const range = event.target.closest('[data-account-range]');
@@ -4032,7 +4058,7 @@ document.getElementById('account-detail-view').addEventListener('click', event =
 document.getElementById('account-detail-view').addEventListener('submit', event => {
   if (event.target.id !== 'card-cycle-form') return;
   event.preventDefault();
-  saveCardCycle(accountDetailKey, { card:true, close:Number(document.getElementById('card-close-day').value), due:Number(document.getElementById('card-due-day').value) });
+  saveCardCycle(accountDetailKey, { close:Number(document.getElementById('card-close-day').value), due:Number(document.getElementById('card-due-day').value) });
   renderAccounts();
 });
 document.getElementById('account-page-list').addEventListener('pointerdown', startGroupDrag);

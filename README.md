@@ -27,7 +27,7 @@ Buddi keeps a **personal ledger** and a **shared-expense ledger** side by side. 
 - **Accounts organised in groups**, reorderable by drag and drop with mouse or touch.
 - **Transactions**: expenses, income, same-currency transfers, balance adjustments and refunds, all editable, with search, filters and CSV export.
 - **Budgets** by category and income source, monthly with a yearly view that adds up the months.
-- **Multi-currency**: USD and PEN stay separate. Buddi never invents an exchange rate.
+- **Multi-currency**: Each currency stays separate. Buddi never invents an exchange rate.
 
 ### Money with friends
 - **Groups and people** who do not need an account.
@@ -75,7 +75,7 @@ The key stays on the server side and `.env` is never committed. Use sample descr
 
 ### Optional: importing your history
 
-Copy `importer.local.example.js` to `importer.local.js` and describe your own rules (which accounts hold shared balances, who paid, refund handling). That file is git-ignored.
+Copy `importer.local.example.js` to `importer.local.js` and describe rules for your export (which accounts hold shared balances, who paid, refund handling). That file is git-ignored.
 
 ## Project layout
 
@@ -94,7 +94,7 @@ Copy `importer.local.example.js` to `importer.local.js` and describe your own ru
 
 ## Honest boundaries
 
-- Buddi is an early-stage portfolio prototype, not a financial product.
+- Buddi is an early-stage prototype, not a financial product.
 - Settlements are **records**. Buddi does not send messages or move money.
 - The service worker caches the app shell but does not queue offline changes.
 - Cross-currency transfers wait until an exchange-rate rule is defined.

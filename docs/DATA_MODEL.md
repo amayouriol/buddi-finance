@@ -1,31 +1,30 @@
-# Buddi data model proposal
+# Buddi data model
 
-Status: local Supabase has the schema, import-batch metadata, and transaction-level source keys applied. The browser preview can import approved supported rows and create missing accounts by source name and currency. No workbook rows have been imported and no hosted Supabase project is connected. New accounts start at zero; imported history does not infer an opening balance. See migrations in `supabase/migrations/`.
+This document describes the core database model behind Buddi: accounts, transactions, shared expenses, settlements and imports. The schema lives in `supabase/migrations/`, and every table is protected by Row Level Security.
 
-## What the reviewed exports tell us
+## History import mapping
 
-The newly supplied 2026 workbook has 406 source rows, including personal expense/income records and 75 mirrored transfer pairs. An earlier reviewed workbook had 316 rows and 58 pairs, so counts vary by export period. The 2026 file contains USD and PEN, a native `Amount`/`Currency` pair, a separate USD-equivalent field, and a `Note` column; `Description` and `Subcategory` are often blank.
+Buddi can import a CSV or Excel export of past transactions. Column names vary between tools, so the importer maps them in a review step before anything is saved. A typical export maps like this:
 
-| Existing export field / pattern | Meaning for the new model |
+| Source field / pattern | Meaning in Buddi |
 |---|---|
-| `Period` | Transaction date/time (`occurred_at`). |
-| `Income/Expense = Exp.` | Personal expense, unless the row is a balance correction that needs separate treatment. |
-| `Income/Expense = Income` | Personal income. |
-| `Transfer-Out` + `Transfer-In` | Two mirrored account legs for one transfer. The 2026 export has 75 of each (75 pairs); the earlier export had 58 pairs. Store one canonical transfer with source and destination account IDs; create both account balance effects from that record. |
-| `Accounts` and `Category` on transfer rows | The row's account and its counterpart account, rather than an expense category. Normalize these into `source_account_id` and `destination_account_id`. |
-| `Category` on expense/income rows | Expense/income category. Keep category and account as separate fields. |
-| `Note` | Preserve as a memo or fallback description when `Description` is blank. When both legs have a note, equal notes disambiguate same-date, same-amount transfer pairs. |
-| Shared-balance pseudo-account (for example an account named after a bill-splitting app) | A clearing representation for shared balances, not a personal cash account. The owner names these accounts in a local, git-ignored import profile (`importer.local.js`; see `importer.local.example.js`). A transfer from a personal account to it with a person's name in `Note` increases the amount that person owes the owner; the reverse direction records a repayment and reduces that receivable. Store one shared-balance movement per mirrored pair, with the personal account movement on the same canonical transaction. The profile can map note values to people and mark specific repayments as purchase refunds. |
-| Expenses recorded on a shared-balance account | When the profile names who paid them, they are the owner's own expenses paid by that person. Import each as a posted shared expense paid by that person with a single owner split for the full bill: it counts fully in personal spending and its category, moves no personal account, and adds the full amount to what the owner owes the payer. The owner can edit one later if it was actually split. Without a named payer they stay in review. |
-| `Balance Update` on a shared-balance account | A shared-balance adjustment. Preserve its direction as a separate shared-ledger adjustment; do not invent a personal-account movement. The owner may later assign it to the person it applies to. |
-| `Amount` + `Currency` | Original amount and currency. Preserve the source values exactly. |
-| `USD` | USD-equivalent snapshot. Preserve it as a historical converted value; do not recompute historical values using today's exchange rate. |
-| `Balance Update` category | Owner confirmed this is an account-balance adjustment, separate from income and expense reporting. Normalize as `balance_adjustment`; preserve the source row's direction (`Income` increases the account, `Exp.` decreases it) while excluding it from income/expense totals. |
-| Counterpart / tag column | A counterpart account label on some exports. It does not identify the group, members, or each person's share by itself. When absent, the transfer counterpart may appear in `Category`. |
-| `Accounts.1` | A second field with a duplicate header and numeric values. Its business meaning is unclear; exclude from the canonical model until the owner explains it. |
-| `Subcategory` | Empty in the reviewed export; make optional and do not require it for the MVP. |
+| Date / period | `occurred_at`. |
+| Expense row | Personal expense, unless it is a balance correction. |
+| Income row | Personal income. |
+| Transfer-out + transfer-in rows | Two mirrored legs of one transfer. Stored once, with a source and a destination account; both balance effects derive from that record. |
+| Account and category on transfer rows | The row's account and its counterpart account, normalised into `source_account_id` and `destination_account_id`. |
+| Category on expense/income rows | Expense or income category, kept separate from the account. |
+| Note | Memo or fallback description. Equal notes disambiguate same-date, same-amount transfer pairs. |
+| Shared-balance account (for example one named after a bill-splitting app) | A clearing account for shared balances, not a cash account. Which accounts these are, who paid and how refunds are treated are described in a local, git-ignored import profile (`importer.local.js`; see `importer.local.example.js`). A transfer into it that names a person increases what that person owes the user; the reverse direction records a repayment. |
+| Expenses recorded on a shared-balance account | When the profile names who paid, they are imported as shared expenses paid by that person with a single split for the user: the full amount counts as personal spending and adds to what the user owes the payer. Without a named payer they stay in review. |
+| Balance update on a shared-balance account | A shared-ledger adjustment that keeps its direction and moves no personal account. It can later be assigned to a person. |
+| Amount + currency | Original amount and currency, preserved exactly. |
+| USD-equivalent column | Historical converted value, kept as a snapshot and never recomputed with today's rate. |
+| Balance update category | A balance adjustment (`balance_adjustment`): income direction raises the account, expense direction lowers it, and it is excluded from income and expense totals. |
+| Subcategory | Optional. |
+| Unrecognised columns | Excluded from the canonical model until mapped. |
 
-For the 2026 workbook, date, direction, account pair, native amount, currency, and USD-equivalent values reconcile across all 75 transfer pairs. The three pairs sharing the same date and amount are distinguishable by matching `Note` values. This supports saving each transfer once and applying one debit plus one credit. Missing source accounts should be created by name and currency; opening balances still need a reconciliation rule.
+Transfer pairs are matched by date, direction, account pair, amount and currency. Missing accounts are created by name and currency, and imported history never infers an opening balance.
 
 ## Entity relationships
 
@@ -46,7 +45,7 @@ erDiagram
     GROUP_MEMBER o|--o{ TRANSACTION : settlement_counterparty
 ```
 
-`AUTH_USER` is the single owner in the first release. A `GROUP_MEMBER` is normally just a name; its optional auth-user link stays empty until multi-user collaboration is a separate feature. The owner's allocation is represented by one `splits` row with `is_owner = true` and no `group_member_id`; `group_members` contains the named friends.
+`AUTH_USER` is the account holder. A `GROUP_MEMBER` is normally just a name; its optional auth-user link is filled when that person connects their own Buddi account. The holder's allocation is represented by one `splits` row with `is_user = true` and no `group_member_id`; `group_members` contains the named friends.
 
 ## Proposed records
 
@@ -58,15 +57,15 @@ erDiagram
 
 ### `accounts`
 
-- `id`, `owner_id`, `name`, owner-defined `group_name`, `currency`, `opening_balance`, `is_active`
+- `id`, `owner_id`, `name`, user-defined `group_name`, `currency`, `opening_balance`, `is_active`
 - The app calculates a current balance from the opening balance and posted account movements. It does not overwrite the opening balance when a transaction is added.
 
 ### `groups` and `group_members`
 
 - `groups`: `id`, `owner_id`, `name`, `created_at`
 - `group_members`: `id`, `group_id`, `display_name`, nullable `linked_user_id`
-- The owner is represented by an explicit owner split row, allowing every shared bill to have one allocation for the owner and one for each friend.
-- A group name such as the legacy `Splitwise` account must not be assumed to equal a particular trip, household, or friend group.
+- The user is represented by an explicit user split row, allowing every shared bill to have one allocation for the user and one for each friend.
+- A shared-balance account label must not be assumed to equal a particular trip, household or friend group.
 
 ### `transactions`
 
@@ -78,17 +77,17 @@ One canonical record per event. Suggested columns:
 - Personal classification: optional `category_id`, optional `account_id`
 - Transfers: optional `source_account_id`, `destination_account_id`
 - Import provenance: nullable `import_batch_id` and `import_source_row_number`; a unique batch/source-row key prevents a retry from duplicating the transaction.
-- Shared expense: optional `group_id`, `payer_member_id`, and the account used only when the owner paid
+- Shared expense: optional `group_id`, `payer_member_id`, and the account used only when the user paid
 - Settlement: `type` (`settlement_received` or `settlement_paid`), optional `group_id`, `counterparty_member_id`, and `account_id`
 
-Use an exact decimal type in the database, not binary floating point. The initial enabled currencies are USD and PEN (two decimal places). If a transfer moves value between accounts denominated in different currencies, the schema must capture the source amount/currency and destination amount/currency plus the applied rate and any fee; the current export review did not establish that rule.
+Use an exact decimal type in the database, not binary floating point. Amounts carry their own currency and are never converted implicitly. If a transfer moves value between accounts denominated in different currencies, the schema must capture the source amount/currency and destination amount/currency plus the applied rate and any fee; Buddi does not invent exchange rates.
 
 ### `splits`
 
 - `transaction_id`, `group_member_id`, `share_amount`
-- Shared expenses include the owner's split and the other participants' splits. The sum must equal the shared bill in its original currency, with cent rounding allocated deterministically.
-- The owner's split is the personal expense amount. The group's other shares drive receivables when the owner paid.
-- A shared expense is created as a draft, its split rows are added, then it is marked posted. A deferred database constraint checks one owner allocation and that all allocations sum to the bill total at commit.
+- Shared expenses include the user's split and the other participants' splits. The sum must equal the shared bill in its original currency, with cent rounding allocated deterministically.
+- The user's split is the personal expense amount. The group's other shares drive receivables when the user paid.
+- A shared expense is created as a draft, its split rows are added, then it is marked posted. A deferred database constraint checks one user allocation and that all allocations sum to the bill total at commit.
 
 ### Settlement transactions
 
@@ -100,18 +99,18 @@ Use an exact decimal type in the database, not binary floating point. The initia
 ### `attachments`
 
 - `id`, `owner_id`, `transaction_id`, `private_storage_path`, `mime_type`, `created_at`
-- Keep receipt objects private and authorize access through the owner's session. Store AI extraction suggestions only as draft data until confirmed.
+- Keep receipt objects private and authorize access through the user's session. Store AI extraction suggestions only as draft data until confirmed.
 
 ### Import metadata: `import_batches` and `import_rows`
 
-- `import_batches` stores owner, lowercase SHA-256 of the source file, format, selected worksheet, column-mapping configuration/version, status, row counts, and timestamps.
+- `import_batches` stores the user, lowercase SHA-256 of the source file, format, selected worksheet, column-mapping configuration/version, status, row counts, and timestamps.
 - A unique `(owner_id, source_sha256)` key makes the same source file resume or return its existing batch rather than create a second import.
-- `import_rows` stores the batch/owner, worksheet and source row number, review/import outcome, a machine-readable outcome code, and an optional link to the resulting transaction.
+- `import_rows` stores the batch and user, worksheet and source row number, review/import outcome, a machine-readable outcome code, and an optional link to the resulting transaction.
 - A unique `(import_batch_id, source_sheet, source_row_number)` key prevents one source row from being recorded twice within a batch.
-- Keep workbook bytes and original/unapproved cell values in browser memory only. Persist approved normalized transactions and minimal provenance; do not place descriptions, raw rows, or free-text errors in import metadata.
-- Both tables have owner-scoped RLS. The initial migration grants authenticated users select/insert/update and no delete; deletion/recovery behavior can be designed with the import UI later.
+- Keep source-file bytes and original/unapproved cell values in browser memory only. Persist approved normalized transactions and minimal provenance; do not place descriptions, raw rows, or free-text errors in import metadata.
+- Both tables have user-scoped RLS. The initial migration grants authenticated users select/insert/update and no delete; deletion/recovery behavior can be designed with the import UI later.
 
-The import metadata migration is `supabase/migrations/202612070001_import_batches.sql`. It has been applied to the local Supabase stack. Owner-level access and duplicate-batch behavior still need application-level validation before importing source rows.
+The import metadata migration is `supabase/migrations/202612070001_import_batches.sql`.
 
 ## Account and report calculations
 
@@ -120,10 +119,10 @@ The import metadata migration is `supabase/migrations/202612070001_import_batche
 - Purchase refund: credit the account and reduce expense reporting when matched to the original purchase; do not count the refund as ordinary income. A refund that differs by a few cents from a same-day cashback income row needs duplicate review.
 - Transfer: debit the source account and credit the destination account; affect neither income nor expense reporting.
 - Balance adjustment: increase or decrease the selected account using the recorded direction; affect neither income nor expense reporting.
-- Shared bill paid by owner: debit the selected account by the full bill; report only the owner's split as personal expense; add other participants' shares to receivables.
-- Shared bill paid by someone else: no owner account movement; report the owner's split as personal expense; add the owner's amount owed to that payer.
-- Expense paid entirely for the owner by someone else: a shared expense with the payer and only an owner split equal to the bill. Report the full amount as personal expense in its category and add it to what the owner owes the payer.
-- Shared-balance adjustment: may name the group member it applies to (an increase means they owe the owner more). Without a person it stays an unassigned shared-ledger adjustment.
+- Shared bill paid by the user: debit the selected account by the full bill; report only the user's split as personal expense; add other participants' shares to receivables.
+- Shared bill paid by someone else: no user account movement; report the user's split as personal expense; add the user's amount owed to that payer.
+- Expense paid entirely for the user by someone else: a shared expense with the payer and only an user split equal to the bill. Report the full amount as personal expense in its category and add it to what the user owes the payer.
+- Shared-balance adjustment: may name the group member it applies to (an increase means they owe the user more). Without a person it stays an unassigned shared-ledger adjustment.
 - Multi-currency accounts: accounts with the same name in one group are shown as one account with a balance per currency and an approximate USD total from each movement's stored USD snapshot (never a current rate). A user setting for the total and its rate source is planned.
 - Received/paid settlement: post a personal account credit/debit and reduce the matching group balance; exclude it from income/expense reports.
 - Shared-balance receivable: debit the named personal account and increase the named person's receivable in one canonical transaction; it is neither a transfer to a real account nor ordinary expense/income.
@@ -135,24 +134,20 @@ The import metadata migration is `supabase/migrations/202612070001_import_batche
 
 - Use the authenticated user ID as `owner_id` on every personal row and enforce Row Level Security on all database tables and private storage.
 - Do not trust an `owner_id` supplied by the browser; derive access from the authenticated session.
-- Keep the Gemini secret in a server-side function. The browser submits a deliberate capture request and receives a structured draft; only the owner's confirmation creates a posted transaction.
-- Configure OTP rate limits and CAPTCHA and check SMS costs for the owner's country before live phone sign-in.
+- Keep the Gemini secret in a server-side function. The browser submits a deliberate capture request and receives a structured draft; only the user's confirmation creates a posted transaction.
+- Configure OTP rate limits and CAPTCHA before enabling any live sign-in.
 
-## Decisions to close before production use and any historical import
+## Open design questions
 
-1. What is the meaning of the numeric `Accounts.1` duplicate field? Until resolved, ignore it for import.
-2. Does the owner need historical group/member/split data migrated, or should the MVP start with new group records only? A shared-balance account label alone does not contain those details.
-3. Which exchange-rate source and precision should be used for new PEN-to-USD snapshots? Preserve the export's existing `USD` values during any later import.
-4. Are cross-currency transfers allowed, and if so, how are both account-side amounts, rate, and fees recorded?
-
-The owner has confirmed how `Balance Update` is classified. Its direction can be carried over from the existing `Income/Expense` field. Imported expenses on a shared-balance account are posted as paid by the person the profile names; the owner can edit any that were actually split.
+1. Which exchange-rate source and precision to use for new USD snapshots. Imported snapshots are always preserved.
+2. Whether cross-currency transfers are allowed and how both account-side amounts, rate and fees are recorded.
 
 ## Expense types, icons and categories
 
 - A **type** says what an expense is (bar, taxi, pharmacy). Types are the same for every user and live in `EXPENSE_TYPES` in `icons.js`. Each type has one icon, used on every screen. Type keys are stored, so they are never renamed.
 - A **category** belongs to each person. `categoryForType(type)` returns the category that person uses most for a type, or the usual one while they have little history.
-- The type is worked out from the description, then the category. It is not stored on transactions. `type_rules` stores what the owner fixed by hand, for one name or a whole category (`source = 'user'`), and what the AI answered about a name the rules did not know (`source = 'ai'`). The owner's choice always wins.
-- An unknown name is sent once to Google AI (Gemini) through `parse-transaction`, with the type list and the owner's category names. Amounts, dates, accounts, history and names of known people are not sent.
+- The type is worked out from the description, then the category. It is not stored on transactions. `type_rules` stores what the user fixed by hand, for one name or a whole category (`source = 'user'`), and what the AI answered about a name the rules did not know (`source = 'ai'`). The user's choice always wins.
+- An unknown name is sent once to Google AI (Gemini) through `parse-transaction`, with the type list and the user's category names. Amounts, dates, accounts, history and names of known people are not sent.
 - Prepared for later, not built: when shared expenses reach a friend's own Buddi, the expense will need to carry its type, and the friend's app will choose the friend's category with `categoryForType`.
 
 ## Shared expenses and imported history

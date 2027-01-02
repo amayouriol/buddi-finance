@@ -6,7 +6,7 @@
 
 Know what is yours to spend, who owes whom, and where the month went.
 
-[Website](https://amayouriol.github.io/buddi-finance/) · [Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Roadmap](FEATURE_ROADMAP.md)
+[Website](https://amayouriol.github.io/buddi-finance/) · [Product context](docs/PRODUCT_CONTEXT.md) · [MVP spec](docs/MVP_SPEC.md) · [Data model](docs/DATA_MODEL.md)
 
 ![Status: prototype](https://img.shields.io/badge/status-prototype-b6e04a?style=flat-square&labelColor=1f2124)
 ![Stack: vanilla JS + Supabase](https://img.shields.io/badge/stack-vanilla%20JS%20%2B%20Supabase-b6e04a?style=flat-square&labelColor=1f2124)
@@ -89,7 +89,8 @@ Copy `importer.local.example.js` to `importer.local.js` and describe your own ru
 | `login/` | Sign-in page (Google), then it hands off to the app |
 | `app/` | The app itself (what used to be the root `index.html`) |
 | `website/` | Home page styles/scripts and the privacy policy |
-| `assets/` | App icons and README banner |
+| `assets/` | App icons, README banner and site screenshots |
+| `docs/` | Product context, MVP spec, data model and shared-expense rules |
 
 ## Honest boundaries
 
@@ -105,7 +106,7 @@ Vanilla HTML, CSS and JavaScript, [Supabase](https://supabase.com) (Auth, Postgr
 
 ## Learn more
 
-[Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Feature roadmap](FEATURE_ROADMAP.md)
+[Product context](docs/PRODUCT_CONTEXT.md) · [MVP spec](docs/MVP_SPEC.md) · [Data model](docs/DATA_MODEL.md)
 
 ## License
 

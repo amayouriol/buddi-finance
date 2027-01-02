@@ -125,7 +125,7 @@ These are hypotheses to validate with the owner, not launch promises:
 
 ## Delivery sequence
 
-The current implementation order is import-first, following the [Notion Roadmap & Build Plan](https://app.notion.com/p/42176fb218278139b291d963e25a97fb?pvs=204). See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for current status, detailed exits, and future commit checkpoints.
+The current implementation order is import-first, following the [Notion Roadmap & Build Plan](https://app.notion.com/p/42176fb218278139b291d963e25a97fb?pvs=204).
 
 1. Lock workbook mapping and account-opening-balance rules; keep ambiguous source fields reviewable.
 2. Add private, RLS-protected import batches, source-row provenance, and idempotency.

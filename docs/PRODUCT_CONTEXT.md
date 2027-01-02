@@ -44,7 +44,7 @@ The user wants fewer taps and eventually wants to record transactions by natural
 
 ## Current build priority
 
-The Notion Roadmap & Build Plan is the current delivery-order reference. The local build is completing a reviewable, idempotent CSV/XLSX import flow before the owner begins testing. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the ordered milestones and future commit checkpoints.
+The Notion Roadmap & Build Plan is the current delivery-order reference. The local build is completing a reviewable, idempotent CSV/XLSX import flow before the owner begins testing.
 
 ## Working agreement
 

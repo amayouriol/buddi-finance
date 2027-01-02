@@ -5,6 +5,10 @@
   const toCents = value => Math.round(Number(value) * 100);
   const filled = value => value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value));
 
+  // A blank box counts as 0; anything else must be a finite, non-negative number.
+  const valid = value => !filled(value) ? (value === '' || value === null || value === undefined) : Number(value) >= 0;
+  const num = value => filled(value) ? Number(value) : 0;
+
   // Splits `cents` between people in proportion to `weights`; the cents that do not divide evenly go to the largest remainders.
   function byWeight(cents, weights) {
     const sum = weights.reduce((total, weight) => total + weight, 0);
@@ -22,27 +26,27 @@
     const all = toCents(total);
     if (!(all > 0)) return fail('Enter the total first.');
     if (rows.length < 2) return fail('Add at least one other person.');
-    const names = rows.map(row => row.name);
     let cents;
 
     if (mode === 'equal') {
       cents = byWeight(all, rows.map(() => 1));
     } else if (mode === 'exact') {
-      const missing = rows.filter(row => !(Number(row.value) > 0));
-      if (missing.length) return fail(missing.map(row => row.name).join(', ') + (missing.length > 1 ? ' need an amount.' : ' needs an amount.'));
-      cents = rows.map(row => toCents(row.value));
+      // 0 (or blank) is a valid amount: someone can take part and pay nothing.
+      if (rows.some(row => !valid(row.value))) return fail('Enter a valid amount, or 0.');
+      cents = rows.map(row => filled(row.value) ? toCents(row.value) : 0);
       const diff = all - cents.reduce((sum, part) => sum + part, 0);
       if (diff !== 0) return fail(diff > 0 ? 'Still ' + (diff / 100).toFixed(2) + ' to assign.' : 'Over by ' + (-diff / 100).toFixed(2) + '.', { cents, difference:diff / 100 });
     } else if (mode === 'percent') {
-      const missing = rows.filter(row => !(Number(row.value) > 0));
-      if (missing.length) return fail(missing.map(row => row.name).join(', ') + (missing.length > 1 ? ' need a percentage.' : ' needs a percentage.'));
-      const sum = rows.reduce((total, row) => total + Number(row.value), 0);
+      // 0 (or blank) is a valid percentage, e.g. 0% and 100%.
+      if (rows.some(row => !valid(row.value))) return fail('Enter a valid percentage, or 0.');
+      const sum = rows.reduce((total, row) => total + num(row.value), 0);
       if (Math.abs(sum - 100) > 0.005) return fail(sum < 100 ? 'The percentages add up to ' + +sum.toFixed(2) + '%. They need to reach 100%.' : 'The percentages add up to ' + +sum.toFixed(2) + '%, over 100%.', { difference:100 - sum });
-      cents = byWeight(all, rows.map(row => Number(row.value)));
+      cents = byWeight(all, rows.map(row => num(row.value)));
     } else if (mode === 'shares') {
-      const missing = rows.filter(row => !(Number(row.value) > 0));
-      if (missing.length) return fail(missing.map(row => row.name).join(', ') + ' need a number of parts, such as 1 or 2.');
-      cents = byWeight(all, rows.map(row => Number(row.value)));
+      // 0 parts is valid as long as at least one person has parts.
+      if (rows.some(row => !valid(row.value))) return fail('Enter a valid number of parts, or 0.');
+      if (!rows.some(row => num(row.value) > 0)) return fail('Give at least one person a part.');
+      cents = byWeight(all, rows.map(row => num(row.value)));
     } else {
       const fixed = rows.map(row => filled(row.value) && Number(row.value) > 0 ? toCents(row.value) : 0);
       const fixedTotal = fixed.reduce((sum, part) => sum + part, 0);
@@ -54,8 +58,6 @@
       if (rest > 0) byWeight(rest, joiners.map(() => 1)).forEach((part, i) => { cents[joiners[i]] += part; });
     }
 
-    const none = cents.map((part, index) => part > 0 ? -1 : index).filter(index => index >= 0);
-    if (none.length) return fail(none.map(index => names[index]).join(', ') + (none.length > 1 ? ' get nothing. Give each a part, or take them out.' : ' gets nothing. Give a part, or take them out.'), { cents });
     if (cents.reduce((sum, part) => sum + part, 0) !== all) return fail('The parts do not add up to the total.', { cents });
     return { ok:true, cents, amounts:cents.map(part => part / 100) };
   }

@@ -5,16 +5,16 @@
 // Needs supabase/migrations/202612240001_trips.sql. Without it the feature stays hidden and nothing breaks.
 (() => {
   const KINDS = [
-    { key:'flight', label:'Flight', color:'#4F7DF3' },
-    { key:'hotel', label:'Hotel', color:'#8B5CD6' },
-    { key:'food', label:'Food', color:'#F2A03D' },
-    { key:'transport', label:'Transport', color:'#3DB8A5' },
-    { key:'souvenir', label:'Souvenir', color:'#E8638A' },
-    { key:'activities', label:'Activities', color:'#7DBE3F' }
+    { key:'flight', label:'Flight', color:'#161614' },
+    { key:'hotel', label:'Hotel', color:'#33550F' },
+    { key:'food', label:'Food', color:'#7FA11B' },
+    { key:'transport', label:'Transport', color:'#D4F038' },
+    { key:'souvenir', label:'Souvenir', color:'#77746C' },
+    { key:'activities', label:'Activities', color:'#A8A59C' }
   ];
-  const NO_KIND = { key:'', label:'No type', color:'#C9CCD1' };
+  const NO_KIND = { key:'', label:'No type', color:'#D2CFC6' };
   // Built-in types plus any text the user typed: those are stored lower-cased and trimmed (max 40 characters).
-  const CUSTOM_COLORS = ['#5B8DEF', '#C77DFF', '#F2994A', '#2EC4B6', '#EF6F8E', '#8AC926', '#B08968', '#4D9DE0', '#E5B800', '#7F8CFF'];
+  const CUSTOM_COLORS = ['#E9F4A6', '#161614', '#33550F', '#7FA11B', '#D4F038', '#77746C', '#A8A59C', '#E9F4A6', '#161614', '#33550F'];
   const hashText = text => { let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
   const kindOf = key => KINDS.find(kind => kind.key === key) || (key ? { key, label:key.charAt(0).toUpperCase() + key.slice(1), color:CUSTOM_COLORS[hashText(key) % CUSTOM_COLORS.length] } : NO_KIND);
   const normalizeKind = text => {
@@ -178,7 +178,7 @@
   function friendsMarkup(trip) {
     const group = tripGroup(trip);
     if (!group) return T.groupReady === false ? '' : '<p class="trip-friends"><button type="button" class="trip-link" data-trip-edit="' + esc(trip.id) + '">Travelling with friends? Link a group</button></p>';
-    const faces = (group.members || []).map(member => '<span class="trip-friend"><i style="background:' + esc(typeof memberColor === 'function' ? memberColor(member.id) : '#C9CCD1') + '">' + esc(member.display_name.charAt(0).toUpperCase()) + '</i>' + esc(member.display_name) + '</span>').join('');
+    const faces = (group.members || []).map(member => '<span class="trip-friend"><i style="background:' + esc(typeof memberColor === 'function' ? memberColor(member.id) : '#D2CFC6') + '">' + esc(member.display_name.charAt(0).toUpperCase()) + '</i>' + esc(member.display_name) + '</span>').join('');
     return '<p class="trip-friends">Travelling with <b>' + esc(group.name) + '</b> ' + faces + ' <button type="button" class="trip-link" data-trip-edit="' + esc(trip.id) + '">Change</button></p>';
   }
   // Same sign rules as calculateFriendBalances: a positive number is what that person owes you on this trip.

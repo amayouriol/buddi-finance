@@ -535,7 +535,7 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.width = width * scale; canvas.height = height * scale; pen.scale(scale, scale);
     pen.fillStyle = '#FFFFFF'; pen.fillRect(0, 0, width, height); pen.textBaseline = 'alphabetic';
     const write = (value, x, y, font, color, align = 'left') => { pen.font = font; pen.fillStyle = color; pen.textAlign = align; pen.fillText(value, x, y); };
-    titles.forEach((row, index) => write(row, pad, pad + 24 + index * 32, head(800, 26), '#121417'));
+    titles.forEach((row, index) => write(row, pad, pad + 24 + index * 32, head(800, 26), '#161614'));
     write(new Date(date + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' }) + ' · Paid by ' + wrap(name(payer), plain, 220)[0], pad, pad + titles.length * 32 + 14, plain, '#4B5563');
     pen.fillStyle = '#F3F4F6'; pen.fillRect(0, top, width, 28);
     write('Name', pad, top + 19, small, '#4B5563'); write('What they had', from, top + 19, small, '#4B5563');
@@ -543,14 +543,14 @@ document.addEventListener('DOMContentLoaded', () => {
     let y = top + 28;
     people.forEach((person, index) => {
       if (index) { pen.fillStyle = '#E5E7EB'; pen.fillRect(pad, y, width - pad * 2, 1); }
-      person.name.forEach((row, at) => write(row, pad, y + 23 + at * line, bold, '#121417'));
+      person.name.forEach((row, at) => write(row, pad, y + 23 + at * line, bold, '#161614'));
       person.rows.forEach((row, at) => write(row, from, y + 23 + at * line, plain, '#4B5563'));
-      for (const column of columns) write(column.cells[index], column.x, y + 23, column.last ? bold : plain, '#121417', 'right');
+      for (const column of columns) write(column.cells[index], column.x, y + 23, column.last ? bold : plain, '#161614', 'right');
       y += person.height;
     });
     pen.fillStyle = '#D4F038'; pen.fillRect(0, y, width, 40);
-    write('Total', pad, y + 25, bold, '#121417');
-    for (const column of columns) write(column.foot, column.x, y + 25, bold, '#121417', 'right');
+    write('Total', pad, y + 25, bold, '#161614');
+    for (const column of columns) write(column.foot, column.x, y + 25, bold, '#161614', 'right');
     // Made in one go: the browser can postpone toBlob while it is busy.
     return new Blob([Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), letter => letter.charCodeAt(0))], { type:'image/png' });
   }

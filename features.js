@@ -487,7 +487,7 @@
   // Read-only. Each currency is shown on its own, never converted. Archived accounts are not listed,
   // but their past movements still count by date and category.
   const TOGETHER = 'both';
-  const extraColors = ['#3E4654', '#8A94A3', '#B9D41F', '#5B6472', '#C9CFD6', '#2A2F36', '#9AA3AE', '#E6E9ED'];
+  const extraColors = ['#43433F', '#77746C', '#B9D41F', '#5B6472', '#C9CFD6', '#2A2F36', '#9AA3AE', '#E3E3DC'];
   const monthShift = (key, delta) => { const [y, m] = key.split('-').map(Number); const d = new Date(y, m - 1 + delta, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const shortMonth = key => new Date(key + '-01T12:00:00').toLocaleDateString('en-US', { month:'short' });
   function spendRange() {
@@ -530,7 +530,7 @@
     donutView.rows = rows.map(([name, amount], index) => {
       const share = amount / total, from = stop;
       stop += share;
-      return { name, amount, share, from, color:name === 'Other' ? '#D5DAE0' : categoryColor(name, index), icon:name === 'Other' ? 'tag' : categoryIcon(name) };
+      return { name, amount, share, from, color:name === 'Other' ? '#D2CFC6' : categoryColor(name, index), icon:name === 'Other' ? 'tag' : categoryIcon(name) };
     });
     Object.assign(donutView, { total, currency, active:null });
     document.getElementById('spend-note').textContent = convert.note();
@@ -539,7 +539,7 @@
     document.getElementById('spend-arcs').innerHTML = donutView.rows.length ? donutView.rows.map((row, index) => {
       const length = Math.max(1, row.share * around - gap);
       return '<circle class="donut-arc" data-spend-part="' + index + '" cx="100" cy="100" r="' + radius + '" stroke="' + row.color + '" stroke-dasharray="' + length + ' ' + (around - length) + '" transform="rotate(' + (row.from * 360 - 90) + ' 100 100)"/>';
-    }).join('') : '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="#EDEFF2" stroke-width="30"/>';
+    }).join('') : '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="#EEEEE9" stroke-width="30"/>';
     document.getElementById('category-legend').innerHTML = donutView.rows.length ? donutView.rows.map((row, index) => '<button type="button" class="legend-row" data-spend-part="' + index + '" aria-label="' + esc(row.name + ', ' + money(row.amount, currency) + ', ' + Math.round(row.share * 100) + '%') + '"><span class="legend-dot" style="background:' + row.color + '"></span>' + icon(row.icon) + '<span class="legend-name">' + esc(row.name) + '</span><strong>' + Math.round(row.share * 100) + '%</strong></button>').join('') : '<div class="empty-state">No ' + esc(together ? '' : currency + ' ') + 'spending in this period.</div>';
     showSpendPart(null);
   };

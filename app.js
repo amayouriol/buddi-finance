@@ -4,10 +4,10 @@ state.prefs = {};
 state.mainCurrency = 'USD';
 let installPrompt = null;
 const categories = [
-  { name: 'Groceries', color: '#D4F038' }, { name: 'Eating Out', color: '#121417' },
-  { name: 'Transport', color: '#64748B' }, { name: 'House', color: '#AEB6C1' },
-  { name: 'Fun', color: '#3E4654' }, { name: 'Life style', color: '#D5DAE0' },
-  { name: 'Utilities', color: '#8A94A3' }, { name: 'Electronics', color: '#B8C0CC' }, { name: 'Other expense', color: '#E6E9ED' }
+  { name: 'Groceries', color: '#D4F038' }, { name: 'Eating Out', color: '#161614' },
+  { name: 'Transport', color: '#33550F' }, { name: 'House', color: '#7FA11B' },
+  { name: 'Fun', color: '#E9F4A6' }, { name: 'Life style', color: '#77746C' },
+  { name: 'Utilities', color: '#A8A59C' }, { name: 'Electronics', color: '#C4C1B8' }, { name: 'Other expense', color: '#D2CFC6' }
 ];
 const BUILT_IN_EXPENSE = categories.map(item => ({ ...item }));
 let xlsxLoadPromise = null;
@@ -403,8 +403,8 @@ function renderAccounts() {
     const collapsed = collapsedAccountGroups.has(groupName);
     const clusters = clusterAccounts([...accounts].sort((a, b) => (layout.accountOrder[a.id] ?? Number.MAX_SAFE_INTEGER) - (layout.accountOrder[b.id] ?? Number.MAX_SAFE_INTEGER) || a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency)));
     const rows = clusters.map(({ primary:account, members }) => {
-      const balances = accountColumns(currencies, currency => members.filter(member => member.currency === currency).map(member => { const amount = accountBalance(member); return '<button type="button" class="account-currency-balance' + (amount < -0.004 ? ' is-debt' : '') + '" data-edit-account="' + esc(member.id) + '" title="Edit ' + esc(member.name) + ' · ' + esc(member.currency) + '" aria-label="' + esc(member.name + ', ' + money(amount, currency)) + '">' + plainAmount(amount, currency) + '</button>'; }).join(''));
-      return '<div class="account-page-row" data-account-id="' + esc(account.id) + '" data-account-group="' + esc(groupName) + '" data-drop-account="' + esc(account.id) + '" data-swipe="' + esc(account.id) + '" data-swipe-edit data-swipe-account><span class="account-drag-handle" draggable="true" data-drag-account="' + esc(account.id) + '" title="Drag to move this account" aria-label="Drag ' + esc(account.name) + '">⠿</span><span class="account-dot"></span><span class="account-page-name"><strong><button type="button" class="row-title" data-edit-account="' + esc(account.id) + '" title="Edit ' + esc(account.name) + '">' + esc(account.name) + '</button></strong></span>' + balances + '</div>';
+      const balances = accountColumns(currencies, currency => members.filter(member => member.currency === currency).map(member => { const amount = accountBalance(member); return '<button type="button" class="account-currency-balance' + (amount < -0.004 ? ' is-debt' : '') + '" data-open-account="' + esc(member.id) + '" title="See the movements of ' + esc(member.name) + ' · ' + esc(member.currency) + '" aria-label="' + esc(member.name + ', ' + money(amount, currency)) + '">' + plainAmount(amount, currency) + '</button>'; }).join(''));
+      return '<div class="account-page-row" data-account-id="' + esc(account.id) + '" data-account-group="' + esc(groupName) + '" data-drop-account="' + esc(account.id) + '" data-swipe="' + esc(account.id) + '" data-swipe-edit data-swipe-account><span class="account-drag-handle" draggable="true" data-drag-account="' + esc(account.id) + '" title="Drag to move this account" aria-label="Drag ' + esc(account.name) + '">⠿</span><span class="account-dot"></span><span class="account-page-name"><strong><button type="button" class="row-title" data-open-account="' + esc(account.id) + '" title="See the movements of ' + esc(account.name) + '">' + esc(account.name) + '</button></strong>' + accountCardNote(members, groupName, accountClusterKey(account)) + '</span>' + balances + '</div>';
     }).join('');
     const groupSummary = balanceSummary(accounts);
     const groupTotals = accounts.length ? accountColumns(currencies, currency => '<span class="account-group-total"><small>' + (currency === 'USD' ? 'US$' : esc(currency)) + '</small>' + (groupSummary.byCurrency.has(currency) ? '<b' + (groupSummary.byCurrency.get(currency) < -0.004 ? ' class="is-debt"' : '') + '>' + plainAmount(groupSummary.byCurrency.get(currency), currency) + '</b>' : '<b class="account-none">–</b>') + '</span>') : '';
@@ -415,12 +415,17 @@ function renderAccounts() {
   document.getElementById('account').innerHTML = state.accounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
+  document.getElementById('fee-account').innerHTML = state.accounts.map(account =>
+    '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
+  ).join('');
   document.getElementById('source-account').innerHTML = state.accounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
   ).join('');
   updateTransferDestinationOptions();
   renderArchivedAccounts();
   renderAccountFilter();
+  if (accountDetailKey && !document.getElementById('account-detail-view').classList.contains('hidden')) renderAccountDetail();
+  renderCardAlerts();
 }
 
 function renderArchivedAccounts() {
@@ -438,12 +443,134 @@ function renderArchivedAccounts() {
   box.innerHTML = '<button type="button" class="account-group-heading" data-toggle-archived aria-expanded="' + state.archivedOpen + '"><span class="account-group-caret">' + (state.archivedOpen ? '⌄' : '›') + '</span><span>Archived</span><small>' + archived.length + '</small></button><div' + (state.archivedOpen ? '' : ' hidden') + '><p class="archived-note">Hidden from your balances and from new entries. Their history is kept.</p>' + rows + '</div>';
 }
 
+// The filter lists each account once, by name. A card held in soles and dollars is one entry that shows both.
+function accountIdsLike(id) {
+  const account = accountFor(id), key = account ? accountClusterKey(account) : '';
+  return new Set(account ? state.accounts.concat(state.archivedAccounts).filter(other => accountClusterKey(other) === key).map(other => other.id) : [id]);
+}
 function renderAccountFilter() {
   const select = document.getElementById('filter-account');
   const previous = select.value || 'all';
-  const options = accounts => [...accounts].sort((a, b) => a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency)).map(account => '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>').join('');
+  const options = accounts => clusterAccounts([...accounts].sort((a, b) => a.name.localeCompare(b.name) || a.currency.localeCompare(b.currency))).map(cluster => '<option value="' + esc(cluster.primary.id) + '">' + esc(cluster.primary.name) + '</option>').join('');
   select.innerHTML = '<option value="all">All accounts</option><optgroup label="Active">' + options(state.accounts) + '</optgroup>' + (state.archivedAccounts.length ? '<optgroup label="Archived">' + options(state.archivedAccounts) + '</optgroup>' : '');
-  select.value = previous === 'all' || accountFor(previous) ? previous : 'all';
+  const wanted = previous === 'all' || !accountFor(previous) ? 'all' : previous;
+  const same = wanted === 'all' ? null : [...select.options].find(option => option.value !== 'all' && accountIdsLike(option.value).has(wanted));
+  select.value = same ? same.value : 'all';
+}
+
+
+/* ---------- One account: its movements and, for a card, what to pay ---------- */
+const ymd = (year, month, day) => year + '-' + String(month + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+const clampMonthDay = (year, month, day) => Math.min(day, new Date(year, month + 1, 0).getDate());
+const todayIso = () => new Date().toLocaleDateString('en-CA');
+function lastClosingOn(closeDay, today) {
+  let year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)) - 1;
+  let closing = ymd(year, month, clampMonthDay(year, month, closeDay));
+  if (closing > today) { month -= 1; if (month < 0) { month = 11; year -= 1; } closing = ymd(year, month, clampMonthDay(year, month, closeDay)); }
+  return closing;
+}
+function dayBefore(iso) { const date = new Date(iso + 'T12:00:00'); date.setDate(date.getDate() - 1); return date.toLocaleDateString('en-CA'); }
+function dueAfter(closing, dueDay) {
+  let year = Number(closing.slice(0, 4)), month = Number(closing.slice(5, 7)) - 1;
+  let due = ymd(year, month, clampMonthDay(year, month, dueDay));
+  if (due <= closing) { month += 1; if (month > 11) { month = 0; year += 1; } due = ymd(year, month, clampMonthDay(year, month, dueDay)); }
+  return due;
+}
+function cardCycles() { try { return JSON.parse(localStorage.getItem('buddi-card-cycle:' + (state.user?.id || 'local')) || '{}'); } catch { return {}; } }
+function saveCardCycle(key, cycle) {
+  const all = cardCycles();
+  if (cycle) all[key] = cycle; else delete all[key];
+  try { localStorage.setItem('buddi-card-cycle:' + (state.user?.id || 'local'), JSON.stringify(all)); } catch {}
+}
+// Money that came into this account after a date, and money that left it.
+function accountFlowAfter(account, after) {
+  let inflow = 0, outflow = 0;
+  for (const tx of state.transactions) {
+    if (tx.status === 'draft' || tx.date <= after) continue;
+    if (tx.kind === 'transfer') { if (tx.sourceAccountId === account.id) outflow += tx.amount; if (tx.destinationAccountId === account.id) inflow += tx.destinationAmount; continue; }
+    if (tx.accountId !== account.id) continue;
+    if (tx.kind === 'settlement_received' || tx.kind === 'income' || tx.kind === 'expense_refund' || (tx.kind === 'balance_adjustment' && tx.adjustmentDirection === 'increase')) inflow += tx.amount; else outflow += tx.amount;
+  }
+  return { inflow, outflow };
+}
+// What the card asks for: what was owed when the statement closed, minus what has been paid since.
+function cardStatement(members, cycle, today = todayIso()) {
+  const closing = lastClosingOn(cycle.close, today), previous = lastClosingOn(cycle.close, dayBefore(closing)), due = dueAfter(closing, cycle.due);
+  // A statement covers everything up to and including its closing day.
+  const cut = closing, previousCut = previous;
+  const lines = members.map(account => {
+    const owedAtClosing = Math.max(0, -accountBalance(account, cut)), flow = accountFlowAfter(account, cut);
+    return { account, currency:account.currency, statement:owedAtClosing, paid:flow.inflow, toPay:Math.max(0, owedAtClosing - flow.inflow), spentSince:flow.outflow, owedNow:Math.max(0, -accountBalance(account)) };
+  });
+  return { closing, previous, cut, previousCut, due, lines, overdue:due < today && lines.some(line => line.toPay > 0.004) };
+}
+function clusterByKey(key) { const accounts = state.accounts.concat(state.archivedAccounts).filter(account => accountClusterKey(account) === key); return accounts.length ? clusterAccounts(accounts)[0] : null; }
+let accountDetailKey = '', accountDetailRange = 'open', accountDetailShown = 100;
+function openAccountDetail(accountId) {
+  const account = accountFor(accountId);
+  if (!account) return;
+  accountDetailKey = accountClusterKey(account); accountDetailShown = 100;
+  accountDetailRange = 'open';
+  renderAccountDetail();
+  setView('account-detail');
+}
+function renderAccountDetail() {
+  const panel = document.getElementById('account-detail-view');
+  if (!panel || !accountDetailKey) return;
+  const cluster = clusterByKey(accountDetailKey);
+  if (!cluster) { setView('accounts'); accountDetailKey = ''; return; }
+  const members = cluster.members, name = cluster.primary.name, groupName = accountGroupName(cluster.primary);
+  const archived = members.every(member => !state.accounts.includes(member));
+  const saved = cardCycles()[accountDetailKey], card = Boolean(saved?.card), cycle = card && saved.close && saved.due ? saved : null;
+  const statement = cycle ? cardStatement(members, cycle) : null;
+  const ids = new Set(members.map(member => member.id));
+  let rows = state.transactions.filter(tx => ids.has(tx.accountId) || ids.has(tx.sourceAccountId) || ids.has(tx.destinationAccountId));
+  const range = statement ? accountDetailRange : 'all';
+  if (range === 'open') rows = rows.filter(tx => tx.date > statement.cut);
+  else if (range === 'last') rows = rows.filter(tx => tx.date > statement.previousCut && tx.date <= statement.cut);
+  const balances = members.map(member => '<div class="account-detail-balance' + (accountBalance(member) < -0.004 ? ' is-debt' : '') + '"><small>' + esc(member.currency) + '</small><strong>' + money(accountBalance(member), member.currency) + '</strong></div>').join('');
+  const longDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' });
+  let cardPanel = '';
+  if (!card) cardPanel = '<section class="panel account-detail-card"><h2>Credit card</h2><p class="subtitle">If this account is a credit card, Buddi can track its closing and payment dates and tell you what to pay.</p><button type="button" class="secondary-button" data-make-card>Set up as a credit card</button></section>';
+  else {
+    const field = (id, label, value) => '<label class="field-label">' + label + '<select id="' + id + '">' + Array.from({ length:31 }, (_, index) => '<option value="' + (index + 1) + '"' + (Number(value) === index + 1 ? ' selected' : '') + '>' + (index + 1) + '</option>').join('') + '</select></label>';
+    const setup = '<form class="card-cycle-form" id="card-cycle-form"><div class="form-row">' + field('card-close-day', 'Statement closes on day', saved.close || 25) + field('card-due-day', 'Payment due on day', saved.due || 10) + '</div><button type="submit" class="secondary-button">' + (cycle ? 'Save dates' : 'Save and show the amount to pay') + '</button></form>';
+    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>To pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement</small>' + money(line.statement, line.currency) + '</span><span><small>Paid since</small>' + money(line.paid, line.currency) + '</span><span><small>Total owed now</small>' + money(line.owedNow, line.currency) + '</span></div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details><button type="button" class="text-link" data-unmake-card>This is not a credit card</button></section>';
+  }
+  const tabs = statement ? '<div class="account-detail-tabs" role="tablist">' + [['open', 'Since closing'], ['last', 'Last statement'], ['all', 'All']].map(([value, label]) => '<button type="button" role="tab" aria-selected="' + (range === value) + '" data-account-range="' + value + '">' + label + '</button>').join('') + '</div>' : '';
+  const shown = rows.slice(0, accountDetailShown);
+  let day = '';
+  const list = shown.map(tx => { const heading = tx.date === day ? '' : '<h3 class="tx-result-day">' + new Date(tx.date + 'T12:00:00').toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric', year:'numeric' }) + '</h3>'; day = tx.date; return heading + rowMarkup(tx, true, true); }).join('');
+  panel.innerHTML = '<div class="page-heading compact-heading"><div><button type="button" class="secondary-button account-back" id="account-detail-back">‹ Accounts</button><h1>' + esc(name) + '</h1><p class="subtitle">' + esc(groupName) + (archived ? ' · archived' : '') + '</p></div><div class="account-page-actions">' + members.map(member => '<button type="button" class="secondary-button" data-edit-account="' + esc(member.id) + '">Edit' + (members.length > 1 ? ' ' + esc(member.currency) : '') + '</button>').join('') + '</div></div><section class="account-detail-balances">' + balances + '</section>' + cardPanel + '<section class="panel account-detail-moves"><h2>Movements</h2>' + tabs + (list || '<div class="empty-state">No movements here yet.</div>') + (rows.length > shown.length ? '<div class="show-more-row"><button type="button" class="secondary-button" data-more-account-moves>Show more (' + (rows.length - shown.length) + ')</button></div>' : '') + '</section>';
+}
+// What is due soon on the cards the person set up: shown at the top of Home.
+function cardPaymentAlerts(today = todayIso()) {
+  const alerts = [];
+  for (const [key, cycle] of Object.entries(cardCycles())) {
+    if (!cycle?.card || !cycle.close || !cycle.due) continue;
+    const cluster = clusterByKey(key);
+    if (!cluster || !state.accounts.includes(cluster.primary)) continue;
+    const statement = cardStatement(cluster.members.filter(member => state.accounts.includes(member)), cycle, today);
+    const owing = statement.lines.filter(line => line.toPay > 0.004);
+    if (!owing.length) continue;
+    const days = Math.round((new Date(statement.due + 'T12:00:00') - new Date(today + 'T12:00:00')) / 86400000);
+    if (days > 7) continue;
+    alerts.push({ id:cluster.primary.id, name:cluster.primary.name, amounts:owing.map(line => money(line.toPay, line.currency)).join(' · '), days, due:statement.due });
+  }
+  return alerts.sort((a, b) => a.days - b.days);
+}
+function renderCardAlerts() {
+  const box = document.getElementById('card-alerts');
+  if (!box) return;
+  const alerts = cardPaymentAlerts();
+  box.classList.toggle('hidden', !alerts.length);
+  box.innerHTML = alerts.map(alert => '<button type="button" class="card-alert' + (alert.days <= 0 ? ' is-urgent' : '') + '" data-open-account="' + esc(alert.id) + '"><strong>' + (alert.days < 0 ? 'Past due: pay ' : alert.days === 0 ? 'Today: pay ' : 'Pay ') + esc(alert.name) + ' ' + alert.amounts + '</strong><small>' + (alert.days < 0 ? 'It was due ' + dateLabel(alert.due) : alert.days === 0 ? 'Due today' : 'Due ' + dateLabel(alert.due) + ' · in ' + alert.days + (alert.days === 1 ? ' day' : ' days')) + '</small></button>').join('');
+}
+function accountCardNote(members, groupName, key) {
+  const cycle = cardCycles()[key];
+  if (!cycle?.card || !cycle.close || !cycle.due) return '';
+  const statement = cardStatement(members, cycle), owing = statement.lines.filter(line => line.toPay > 0.004);
+  return owing.length ? '<small class="account-card-note' + (statement.overdue ? ' is-debt' : '') + '">Pay ' + owing.map(line => money(line.toPay, line.currency)).join(' · ') + ' by ' + dateLabel(statement.due) + '</small>' : '<small class="account-card-note">Nothing to pay from the last statement</small>';
 }
 
 function openAccountHistory(accountId) {
@@ -797,6 +924,9 @@ function syncReceivedAmount() {
   const exchange = Boolean(source && destination && source.currency !== destination.currency);
   const input = document.getElementById('received-amount'), help = document.getElementById('transfer-help');
   document.getElementById('received-field').classList.toggle('hidden', !exchange);
+  document.getElementById('transfer-fee-row').classList.toggle('hidden', Boolean(state.editingTransactionId));
+  const feeSelect = document.getElementById('fee-account');
+  if (source && !feeSelect.dataset.touched) feeSelect.value = source.id;
   document.getElementById('received-field').firstChild.textContent = exchange ? 'Amount received in ' + destination.currency : 'Amount received';
   input.required = exchange && state.entryKind === 'transfer';
   syncDollarMark(source, destination, exchange);
@@ -804,7 +934,7 @@ function syncReceivedAmount() {
   if (!exchange) { help.textContent = 'Money moves between your own accounts, so it is not income or spending.'; return; }
   const sent = Number(document.getElementById('amount').value), received = Number(input.value);
   const rate = sent > 0 && received > 0 ? exchangeRate(sent, source.currency, received) : null;
-  help.textContent = rate ? 'Rate: ' + rate.toFixed(3) + ' soles per dollar. Add any fee as a separate expense.' : 'Enter the amount above in ' + source.currency + ' and what arrived in ' + destination.currency + '. Buddi works out the rate.';
+  help.textContent = rate ? 'Rate: ' + rate.toFixed(3) + ' soles per dollar. Any fee goes in the Fee field below.' : 'Enter the amount above in ' + source.currency + ' and what arrived in ' + destination.currency + '. Buddi works out the rate.';
 }
 // A transfer between soles and dollars can carry a mark, so purchases can be followed later. It changes no amount and no balance.
 const DOLLAR_MARKS = { buy:'Dollar purchase', sell:'Dollar sale' };
@@ -929,7 +1059,7 @@ function renderGroups() {
   ).join('') + '</div>';
 }
 // grouped: the row sits under its day's heading, so the date is not repeated in it. Lists without a heading keep the date.
-function rowMarkup(tx, grouped) {
+function rowMarkup(tx, grouped, onAccount) {
   const shared = tx.kind === 'shared';
   const settlement = tx.kind === 'settlement_received' || tx.kind === 'settlement_paid';
   const transfer = tx.kind === 'transfer';
@@ -956,7 +1086,7 @@ function rowMarkup(tx, grouped) {
   const sign = transfer || tx.status === 'draft' ? '' : positive ? '+' : '−';
   const title = esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
   const editable = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'settlement_received', 'settlement_paid', 'shared_receivable', 'expense_refund'].includes(tx.kind);
-  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + [esc(settlement || transfer ? label : tx.category || label), detail].filter(Boolean).join(' · ') + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + label + '</small>' + '</div></div>';
+  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + [esc(settlement || transfer ? label : tx.category || label), detail].filter(Boolean).join(' · ') + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' && !onAccount ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + (onAccount && shared && tx.status !== 'draft' && Math.abs(tx.amount - tx.mine) > 0.004 ? 'Your share ' + money(tx.mine, tx.currency) : label) + '</small>' + '</div></div>';
 }
 
 function clearReceiptSelection() {
@@ -1097,10 +1227,11 @@ function filteredTransactions() {
     return [];
   }
   status.classList.remove('filter-error');
+  const accountIds = accountId === 'all' ? null : accountIdsLike(accountId);
   const matches = state.transactions.filter(tx => {
     const kindMatch = type === 'all' || (type === 'settlement' ? tx.kind.startsWith('settlement_') : tx.kind === type);
     const searchText = [tx.title, tx.category, tx.account, tx.sourceAccount, tx.destinationAccount, tx.groupName, tx.payerName, tx.counterpartyName, ...tx.friends].join(' ');
-    return kindMatch && (accountId === 'all' || tx.accountId === accountId || tx.sourceAccountId === accountId || tx.destinationAccountId === accountId) && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchable(searchText).includes(search));
+    return kindMatch && (!accountIds || accountIds.has(tx.accountId) || accountIds.has(tx.sourceAccountId) || accountIds.has(tx.destinationAccountId)) && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchable(searchText).includes(search));
   });
   status.textContent = matches.length === state.transactions.length
     ? matches.length + ' transactions'
@@ -2254,7 +2385,7 @@ function renderLegend() {
   document.getElementById('chart-total').textContent = money(total, state.spendCurrency);
   if (!active.length) {
     document.getElementById('category-legend').innerHTML = '<div class="empty-state">Your category breakdown will appear here.</div>';
-    document.getElementById('spend-donut').style.background = 'conic-gradient(#EDEFF2 0 100%)';
+    document.getElementById('spend-donut').style.background = 'conic-gradient(#EEEEE9 0 100%)';
     return;
   }
   let stop = 0;
@@ -3124,10 +3255,12 @@ function setView(view) {
   document.getElementById(view + '-view')?.classList.remove('hidden');
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === view));
   if (view === 'group') document.querySelector('.nav-item[data-view="shared"]')?.classList.add('active');
+  if (view === 'account-detail') document.querySelector('.nav-item[data-view="accounts"]')?.classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
   window.scrollTo({ top:0, behavior:'smooth' });
 }
 function openModal(kind = 'personal_expense', groupName = '') {
+  document.getElementById('transfer-fee').value = ''; delete document.getElementById('fee-account').dataset.touched;
   clearReceiptSelection();
   resetVoiceCapture();
   // A plain "Add transaction" (no preset type or group) asks audio or manual first.
@@ -3429,7 +3562,7 @@ function shareAmountsByPerson() {
   if (state.split.mode !== 'equal') { const result = customSplitResult(); amounts = result.ok ? result.amounts : null; }
   else {
     const names = participantNames(), mine = Number(document.getElementById('my-share').value || 0);
-    if (!names.length || !(mine > 0)) return null;
+    if (!names.length || document.getElementById('my-share').value === '' || !(mine >= 0)) return null;
     amounts = mine >= total - 0.005 ? [mine, ...names.map(() => 0)] : [mine, ...sharesOfOthers(total - mine, names, state.transactions.find(tx => tx.id === state.editingTransactionId))];
   }
   if (!amounts) return null;
@@ -3462,7 +3595,7 @@ function updateSplitPreview() {
   const allMine = other && !names.length;
   if (allMine && total > 0 && !state.myShareEdited) mineField.value = total.toFixed(2);
   if (allMine && payer && total > 0 && Math.abs(Number(mineField.value || 0) - total) < 0.005) { preview.textContent = 'All of it is your expense: ' + money(total) + ' · paid by ' + payer + ' · you owe ' + money(total) + ' to ' + payer + '. Your personal account does not move.'; return; }
-  if (!total || !names.length || mine <= 0 || mine >= total) { preview.textContent = other ? 'Enter the total and who paid. If all of it was yours, make your share the full amount.' : 'Enter a total, at least one person, and your share to preview the split.'; return; }
+  if (!total || !names.length || document.getElementById('my-share').value === '' || mine < 0 || mine >= total) { preview.textContent = other ? 'Enter the total and who paid. If all of it was yours, make your share the full amount.' : 'Enter a total, at least one person, and your share to preview the split.'; return; }
   if (other && !payer) { preview.textContent = 'Your expense: ' + money(mine) + '. Add who paid to see the balance.'; return; }
   if (other) { preview.textContent = 'Your expense: ' + money(mine) + ' · paid by ' + payer + ' · you owe ' + money(mine) + ' to ' + payer + '. Your personal account does not move.'; return; }
   const shares = sharesOfOthers(total - mine, names, state.transactions.find(tx => tx.id === state.editingTransactionId));
@@ -3594,12 +3727,15 @@ async function saveTransaction(event) {
   const account = accountFor(document.getElementById('account').value);
   const sourceAccount = accountFor(document.getElementById('source-account').value);
   const destinationAccount = accountFor(document.getElementById('destination-account').value);
-  const names = custom ? participantNames() : withoutSolePayer(participantNames(), amount, mine);
+  // With a custom split, if someone else paid and your share is the whole bill, the others owe nothing: they are left out of the saved split.
+  const ownsAll = custom && customResult.ok && document.getElementById('shared-payer').value === 'someone-else' && mine >= amount - 0.005;
+  const names = custom ? (ownsAll ? [] : participantNames()) : withoutSolePayer(participantNames(), amount, mine);
   const groupName = document.getElementById('group-name').value.trim();
   const paidByOther = document.getElementById('shared-payer').value === 'someone-else';
   const payerName = document.getElementById('payer-name').value.trim();
   if (!title || !amount || amount <= 0 || !date || (!shared && !transfer && !account) || (shared && !paidByOther && !account)) { errorBox.textContent = 'Enter the description, amount, date, and a valid account.'; errorBox.classList.remove('hidden'); return; }
   if (custom && !customResult.ok) { errorBox.textContent = 'The split is not saved yet. ' + customResult.error; errorBox.classList.remove('hidden'); return; }
+  if (custom && customResult.ok && !paidByOther && mine >= amount - 0.005) { errorBox.textContent = 'If you paid and your share is the whole bill, it is a personal expense. Give someone else a part, or choose who paid.'; errorBox.classList.remove('hidden'); return; }
   if (transfer && (!sourceAccount || !destinationAccount || sourceAccount.id === destinationAccount.id)) { errorBox.textContent = 'Choose two different accounts.'; errorBox.classList.remove('hidden'); return; }
   const exchange = transfer && sourceAccount.currency !== destinationAccount.currency;
   const mark = exchange && document.getElementById('dollar-mark').checked ? DOLLAR_MARKS[sourceAccount.currency === 'PEN' ? 'buy' : 'sell'] : '';
@@ -3609,9 +3745,9 @@ async function saveTransaction(event) {
     ? { destination_amount:received, destination_currency:destinationAccount.currency, usd_amount_snapshot:sourceAccount.currency === 'USD' ? amount : received }
     : { destination_amount:amount, destination_currency:sourceAccount?.currency };
   // Someone else paid and nobody else shares it: the whole bill is the owner's expense, owed to the payer.
-  const allMine = shared && paidByOther && !names.length && !custom;
+  const allMine = shared && paidByOther && !names.length;
   if (shared && allMine && (!payerName || Math.abs(mine - amount) >= 0.005)) { errorBox.textContent = 'Add who paid. With nobody else in the split, your share must be the full amount.'; errorBox.classList.remove('hidden'); return; }
-  if (shared && !allMine && (!names.length || (!custom && (mine <= 0 || mine >= amount || amount - mine < names.length * 0.01)) || (paidByOther && !payerName))) { errorBox.textContent = !names.length ? 'Choose who you are splitting with: tap a face, or type a name and add it.' : (paidByOther && !payerName) ? 'Tap the coin on the face of the person who paid.' : 'Your share must be more than zero and less than the total.'; errorBox.classList.remove('hidden'); return; }
+  if (shared && !allMine && (!names.length || (!custom && (document.getElementById('my-share').value === '' || mine < 0 || mine >= amount || amount - mine < names.length * 0.01)) || (paidByOther && !payerName))) { errorBox.textContent = !names.length ? 'Choose who you are splitting with: tap a face, or type a name and add it.' : (paidByOther && !payerName) ? 'Tap the coin on the face of the person who paid.' : 'Enter your share: 0 is fine, but it must be less than the total.'; errorBox.classList.remove('hidden'); return; }
   const button = document.querySelector('#expense-form button[type="submit"]');
   const submitLabel = state.editingTransactionId ? 'Save changes →' : 'Save transaction →';
   setBusy(button, true);
@@ -3709,6 +3845,15 @@ async function saveTransaction(event) {
         capture_source:state.pendingReceipt ? 'receipt' : 'manual', confirmed_at:new Date().toISOString()
       }).select('id').single();
       if (result.error) throw result.error;
+      // A fee is real spending: it is its own expense, in the currency of the account that paid it.
+      const fee = Math.round(Number(document.getElementById('transfer-fee').value) * 100) / 100, feeAccount = accountFor(document.getElementById('fee-account').value);
+      if (fee > 0 && feeAccount) {
+        const feeResult = await db.from('transactions').insert({
+          type:'personal_expense', status:'posted', description:'Fee: ' + title, occurred_at:date + 'T12:00:00', amount:fee, currency:feeAccount.currency,
+          account_id:feeAccount.id, category:'Fees', capture_source:'manual', confirmed_at:new Date().toISOString()
+        });
+        if (feeResult.error) { await db.from('transactions').delete().eq('id', result.data.id); throw feeResult.error; }
+      }
       try { await attachReceipt(result.data.id); }
       catch (error) { await db.from('transactions').delete().eq('id', result.data.id); throw error; }
     } else if (shared) {
@@ -3867,8 +4012,31 @@ document.getElementById('account-page-list').addEventListener('click', event => 
   if (rename) { renameAccountGroup(rename.dataset.renameAccountGroup); return; }
   const removeGroup = event.target.closest('[data-delete-account-group]');
   if (removeGroup) { askDeleteAccountGroup(removeGroup.dataset.deleteAccountGroup); return; }
+  const open = event.target.closest('[data-open-account]');
+  if (open) { openAccountDetail(open.dataset.openAccount); return; }
   const button = event.target.closest('[data-edit-account]');
   if (button) openAccountModal(accountFor(button.dataset.editAccount));
+});
+document.getElementById('card-alerts').addEventListener('click', event => { const open = event.target.closest('[data-open-account]'); if (open) openAccountDetail(open.dataset.openAccount); });
+document.getElementById('account-detail-view').addEventListener('click', event => {
+  if (event.target.closest('#account-detail-back')) { setView('accounts'); return; }
+  if (event.target.closest('[data-make-card]')) { saveCardCycle(accountDetailKey, { card:true }); renderAccounts(); return; }
+  if (event.target.closest('[data-unmake-card]')) { saveCardCycle(accountDetailKey, null); renderAccounts(); return; }
+  const edit = event.target.closest('[data-edit-account]');
+  if (edit) { openAccountModal(accountFor(edit.dataset.editAccount)); return; }
+  const range = event.target.closest('[data-account-range]');
+  if (range) { accountDetailRange = range.dataset.accountRange; accountDetailShown = 100; renderAccountDetail(); return; }
+  if (event.target.closest('[data-more-account-moves]')) { accountDetailShown += 100; renderAccountDetail(); return; }
+  const receipt = event.target.closest('[data-receipt-path]');
+  if (receipt) openPrivateReceipt(receipt.dataset.receiptPath);
+  const editTx = event.target.closest('[data-edit-transaction]');
+  if (editTx) openTransactionEdit(editTx.dataset.editTransaction);
+});
+document.getElementById('account-detail-view').addEventListener('submit', event => {
+  if (event.target.id !== 'card-cycle-form') return;
+  event.preventDefault();
+  saveCardCycle(accountDetailKey, { card:true, close:Number(document.getElementById('card-close-day').value), due:Number(document.getElementById('card-due-day').value) });
+  renderAccounts();
 });
 document.getElementById('account-page-list').addEventListener('pointerdown', startGroupDrag);
 document.getElementById('account-page-list').addEventListener('keydown', moveGroupWithKeys);
@@ -4098,6 +4266,7 @@ document.getElementById('settlement-modal').addEventListener('click', event => {
 document.getElementById('settlement-form').addEventListener('submit', saveSettlement);
 document.getElementById('entry-kind').addEventListener('change', event => { setKind(event.target.value); showTypeChange(); });
 document.getElementById('source-account').addEventListener('change', updateTransferDestinationOptions);
+document.getElementById('fee-account').addEventListener('change', event => { event.target.dataset.touched = '1'; });
 document.getElementById('destination-account').addEventListener('change', syncReceivedAmount);
 document.getElementById('dollar-mark').addEventListener('change', () => { state.dollarMarkSet = true; });
 for (const id of ['amount', 'received-amount']) document.getElementById(id).addEventListener('input', syncReceivedAmount);
@@ -4856,7 +5025,6 @@ for (const type of ['input', 'change']) document.getElementById('expense-form').
   if (window.buddiIsLocal) {
     document.getElementById('auth-eyebrow').textContent = 'LOCAL DEVELOPMENT';
     document.getElementById('auth-footnote').textContent = 'Local only. No email leaves your computer.';
-    document.getElementById('data-location').textContent = 'Local development · Data saved in your local Supabase database';
   }
   if (!db) {
     document.getElementById('auth-submit').disabled = true;

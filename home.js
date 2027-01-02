@@ -116,7 +116,8 @@
   let fan = 'closed', pressed = false, slid = false, since = 0, hot = null;
   const light = option => { if (hot === option) return; hot?.classList.remove('is-hot'); hot = option; hot?.classList.add('is-hot'); };
   const openFan = open => { shell.classList.toggle('fan-open', open); plus.setAttribute('aria-expanded', String(open)); options.forEach(option => { option.tabIndex = open ? 0 : -1; }); fan = open ? 'open' : 'closed'; if (!open) light(null); };
-  const under = (x, y) => { let best = null, near = 70; for (const option of options) { const box = option.getBoundingClientRect(), far = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2); if (far < near) { near = far; best = option; } } return best; };
+  // The options start on top of the +, so a plain tap must not pick one: the finger has to leave it first.
+  const under = (x, y) => { const home = plus.getBoundingClientRect(); if (Math.hypot(x - home.left - home.width / 2, y - home.top - home.height / 2) < 44) return null; let best = null, near = 70; for (const option of options) { const box = option.getBoundingClientRect(), far = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2); if (far < near) { near = far; best = option; } } return best; };
   const choose = option => { openFan(false); menu.querySelector('[data-quick-add="' + option.dataset.fan + '"]').click(); };
   plus.addEventListener('pointerdown', event => { event.preventDefault(); plus.setPointerCapture(event.pointerId); pressed = true; slid = false; since = Date.now(); if (fan === 'closed') openFan(true); else fan = 'closing'; });
   plus.addEventListener('pointermove', event => { if (!pressed) return; const option = under(event.clientX, event.clientY); if (option) slid = true; light(option); });

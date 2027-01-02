@@ -4,10 +4,10 @@ state.prefs = {};
 state.mainCurrency = 'USD';
 let installPrompt = null;
 const categories = [
-  { name: 'Groceries', color: '#D4F038' }, { name: 'Eating Out', color: '#121417' },
-  { name: 'Transport', color: '#64748B' }, { name: 'House', color: '#AEB6C1' },
-  { name: 'Fun', color: '#3E4654' }, { name: 'Life style', color: '#D5DAE0' },
-  { name: 'Utilities', color: '#8A94A3' }, { name: 'Electronics', color: '#B8C0CC' }, { name: 'Other expense', color: '#E6E9ED' }
+  { name: 'Groceries', color: '#30E48D' }, { name: 'Eating Out', color: '#201F1F' },
+  { name: 'Transport', color: '#61A4F4' }, { name: 'House', color: '#CEF62E' },
+  { name: 'Fun', color: '#A8A59C' }, { name: 'Life style', color: '#77746C' },
+  { name: 'Utilities', color: '#D2CFC6' }, { name: 'Electronics', color: '#C4C1B8' }, { name: 'Other expense', color: '#E4E4E4' }
 ];
 const BUILT_IN_EXPENSE = categories.map(item => ({ ...item }));
 let xlsxLoadPromise = null;
@@ -343,6 +343,11 @@ function groupTypeOf(name) {
 }
 function accountGroupName(account) { return String(account.group_name || 'Other').trim() || 'Other'; }
 
+// The kind the person chose for the group decides its icon; without one, its name does.
+function groupIcon(name) {
+  const byType = { cash:'coins', credit:'credit-card', debit:'credit-card', accounts:'landmark', savings:'landmark', investments:'landmark' }[groupTypeOf(name)];
+  return byType || (/card|tarjeta/i.test(name) ? 'credit-card' : /bank|banco|saving|ahorro/i.test(name) ? 'landmark' : /cash|efectivo/i.test(name) ? 'coins' : 'wallet');
+}
 // Every amount sits under its currency, in the same column all the way down the page. Nothing is mixed: a card in soles and dollars keeps its two balances.
 function accountColumns(currencies, cell) { return '<span class="account-columns">' + currencies.map(currency => cell(currency) || '<span class="account-none" aria-hidden="true">–</span>').join('') + '</span>'; }
 const plainAmount = (amount, currency) => money(amount, currency).replace(/^(-?)[^\d-]+/, '$1');
@@ -424,7 +429,7 @@ function renderAccounts() {
     const groupSummary = balanceSummary(accounts);
     const groupTotals = accounts.length ? accountColumns(currencies, currency => '<span class="account-group-total"><small>' + (currency === 'USD' ? 'US$' : esc(currency)) + '</small>' + (groupSummary.byCurrency.has(currency) ? '<b' + (groupSummary.byCurrency.get(currency) < -0.004 ? ' class="is-debt"' : '') + '>' + plainAmount(groupSummary.byCurrency.get(currency), currency) + '</b>' : '<b class="account-none">–</b>') + '</span>') : '';
     const together = groupSummary.mixed ? '<small class="account-approx-total" title="' + esc(approxTitle(groupSummary)) + '">' + approxUsdLabel(groupSummary) + '</small>' : '';
-    return '<section class="panel account-page-group" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span><span>' + esc(groupName) + (groupTypeOf(groupName) === 'credit' && !defaultGroupType(groupName) ? ' <small class="group-type-tag">Credit card</small>' : '') + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
+    return '<section class="panel account-page-group is-' + groupIcon(groupName) + '" data-drop-group="' + esc(groupName) + '"><div class="account-page-group-toolbar"><button type="button" class="account-group-drag-handle" data-drag-group="' + esc(groupName) + '" title="Drag to move this group" aria-label="Move the group ' + esc(groupName) + ' with the up and down arrows, or drag it">⠿</button><button type="button" class="account-group-heading" data-toggle-account-group="' + esc(groupName) + '" aria-expanded="' + (!collapsed) + '"><span class="account-group-caret">' + (collapsed ? '›' : '⌄') + '</span>' + icon(groupIcon(groupName)) + '<span>' + esc(groupName) + together + '</span></button><button type="button" class="account-group-rename" data-rename-account-group="' + esc(groupName) + '" title="Rename group" aria-label="Rename the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" class="account-group-rename" data-delete-account-group="' + esc(groupName) + '" title="Delete group" aria-label="Delete the group ' + esc(groupName) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' + groupTotals + '</div><div class="account-group-items"' + (collapsed ? ' hidden' : '') + '>' + rows + '</div></section>';
   }).join('');
     document.getElementById('account').innerHTML = state.accounts.map(account =>
     '<option value="' + esc(account.id) + '">' + esc(account.name) + ' · ' + esc(account.currency) + '</option>'
@@ -571,7 +576,7 @@ function renderAccountDetail() {
   else {
     const field = (id, label, value) => '<label class="field-label">' + label + '<select id="' + id + '">' + Array.from({ length:31 }, (_, index) => '<option value="' + (index + 1) + '"' + (Number(value) === index + 1 ? ' selected' : '') + '>' + (index + 1) + '</option>').join('') + '</select></label>';
     const setup = '<form class="card-cycle-form" id="card-cycle-form"><div class="form-row">' + field('card-close-day', 'Statement closes on day', saved.close || 25) + field('card-due-day', 'Payment due on day', saved.due || 10) + '</div><button type="submit" class="secondary-button">' + (cycle ? 'Save dates' : 'Save and show the amount to pay') + '</button></form>';
-    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle">Statement up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-line"><b>' + esc(line.currency) + '</b><span><small>Left to pay</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong></span><span><small>Statement total</small>' + money(line.statement, line.currency) + '</span><span><small>Already paid after closing</small>' + money(line.paid, line.currency) + '</span><span><small>Owed today, with new purchases</small>' + money(line.owedNow, line.currency) + '</span>' + (line.toPay > 0.004 ? '<button type="button" class="primary-button card-pay-button" data-pay-card="' + esc(line.account.id) + '" data-pay-amount="' + line.toPay.toFixed(2) + '">Pay ' + money(line.toPay, line.currency) + '</button>' : '') + '</div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details></section>';
+    cardPanel = '<section class="panel account-detail-card"><h2>Card statement</h2>' + (statement ? '<p class="subtitle"><b>Statement to pay</b> · up to ' + longDate(statement.cut) + ' · pay by <b' + (statement.overdue ? ' class="is-debt"' : '') + '>' + longDate(statement.due) + '</b>' + (statement.overdue ? ' (past due)' : '') + '</p><div class="card-statement-lines">' + statement.lines.map(line => '<div class="card-statement-col"><small>' + esc(line.currency) + '</small><strong' + (line.toPay > 0.004 ? ' class="is-debt"' : '') + '>' + money(line.toPay, line.currency) + '</strong>' + (line.toPay > 0.004 ? '<button type="button" class="primary-button card-pay-button" data-pay-card="' + esc(line.account.id) + '" data-pay-amount="' + line.toPay.toFixed(2) + '">Pay ' + esc(line.currency) + '</button>' : '<span class="card-paid">Nothing to pay</span>') + '</div>').join('') + '</div>' : '<p class="subtitle">Tell Buddi when this card closes and when it is paid, and it will show what to pay.</p>') + '<details class="card-cycle-details"' + (cycle ? '' : ' open') + '><summary>' + (cycle ? 'Change dates' : 'Set dates') + '</summary>' + setup + '</details></section>';
   }
   const tabs = statement ? '<div class="account-detail-tabs" role="tablist">' + [['open', 'After closing'], ['last', 'Last statement'], ['all', 'All']].map(([value, label]) => '<button type="button" role="tab" aria-selected="' + (range === value) + '" data-account-range="' + value + '">' + label + '</button>').join('') + '</div>' : '';
   const shown = rows.slice(0, accountDetailShown);
@@ -1021,6 +1026,7 @@ function groupNetLabel(groupId) {
 }
 function openGroup(groupId) {
   if (!groupFor(groupId)) return;
+  if (state.openGroupId !== groupId) Object.assign(state.groupChart, { pick:'', currency:'', settled:false });
   state.openGroupId = groupId;
   renderGroupDetail();
   setView('group');
@@ -1039,36 +1045,48 @@ function renderGroupDetail() {
     group.members.map(member => face(member.display_name, memberColor(member.id), 'button', ' type="button" data-face-person="' + esc(member.display_name.trim().toLowerCase()) + '" title="Open ' + esc(member.display_name) + '"')).join('') +
     '<button type="button" class="group-face group-face-add" id="group-add-person"><span class="friend-avatar" aria-hidden="true">+</span><small>Add</small></button>';
   document.getElementById('group-detail-add').dataset.useGroup = group.name;
-  document.getElementById('group-detail-totals').innerHTML = (nets.length ? nets : [{ currency:'', balance:0 }]).map(net =>
-    '<article class="shared-stat"><span>' + (Math.abs(net.balance) < 0.005 ? 'Group balance' : net.balance > 0 ? 'The group owes you' : 'You owe the group') + (net.currency ? ' · ' + esc(net.currency) : '') + '</span><strong class="' + (net.balance > 0 ? 'positive' : '') + '">' + (Math.abs(net.balance) < 0.005 ? 'Settled' : money(Math.abs(net.balance), net.currency)) + '</strong><small>Net of every person in the group</small></article>'
-  ).join('') + '<article class="shared-stat"><span>Activity</span><strong>' + activity.length + '</strong><small>' + (activity.length ? 'Since ' + dateLabel(activity[activity.length - 1].date) : 'Nothing recorded yet') + '</small></article>';
+  const side = (label, rows, tone) => rows.length ? '<div class="pg-sum ' + tone + '"><span>' + label + '</span><div>' + rows.map(net => '<strong>' + money(Math.abs(net.balance), net.currency) + '</strong>').join('') + '</div></div>' : '';
+  document.getElementById('group-detail-totals').innerHTML = (side('The group owes you', nets.filter(net => net.balance > 0.004), 'is-owed') + side('You owe the group', nets.filter(net => net.balance < -0.004), 'is-due') || '<div class="pg-sum"><span>With this group</span><div><strong>Settled up</strong></div></div>') +
+    '<div class="pg-sum is-note"><span>Activity</span><div><b>' + activity.length + (activity.length === 1 ? ' record' : ' records') + '</b>' + (activity.length ? '<small>since ' + dateLabel(activity[activity.length - 1].date) + '</small>' : '') + '</div></div>';
   const personRows = group.members.map(member => ({ member, lines:people.filter(friend => friend.memberId === member.id) }))
     .sort((a, b) => (b.lines.length ? 1 : 0) - (a.lines.length ? 1 : 0) || a.member.display_name.localeCompare(b.member.display_name));
+  document.getElementById('group-detail-people').closest('details').classList.toggle('hidden', !people.length && group.members.every(member => memberInUse(member.id)));
   document.getElementById('group-detail-people').innerHTML = personRows.map(({ member, lines }) => {
     const initial = esc(member.display_name.charAt(0).toUpperCase());
     if (!lines.length) return '<div class="friend-row group-person"><span class="friend-avatar muted">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>No open balance</small></span><span class="group-person-lines"><span class="group-person-line"><strong class="settled-label">Settled up</strong>' + (memberInUse(member.id) ? '' : '<button type="button" class="subtle-button" data-remove-member="' + esc(member.id) + '" aria-label="Remove ' + esc(member.display_name) + ' from this group">Remove</button>') + '</span></span></div>';
-    const summary = lines.every(line => line.balance > 0) ? 'Owes you' : lines.every(line => line.balance < 0) ? 'You owe' : 'Mixed balances';
-    return '<div class="friend-row group-person"><span class="friend-avatar ' + memberColor(member.id) + '">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong><small>' + summary + ' · ' + lines.map(line => esc(line.currency)).join(' · ') + '</small></span><span class="group-person-lines">' + lines.map(line => {
+    return '<div class="friend-row group-person"><span class="friend-avatar ' + memberColor(member.id) + '">' + initial + '</span><span class="friend-name"><strong>' + esc(member.display_name) + '</strong></span><span class="group-person-lines">' + lines.map(line => {
       const balance = Number(line.balance || 0);
       const hasAccount = state.accounts.some(account => account.currency === line.currency);
-      return '<span class="group-person-line"><strong class="' + (balance > 0 ? 'positive' : 'negative') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), line.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(line.memberId) + '" data-settle-currency="' + esc(line.currency) + '" aria-label="Record a ' + esc(line.currency) + ' payment ' + (balance > 0 ? 'from ' : 'to ') + esc(member.display_name) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(line.currency) + ' account to record this payment"') + '>Record payment</button></span>';
+      return '<span class="group-person-line"><strong class="' + (balance > 0 ? 'positive' : 'negative') + '">' + (balance > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(balance), line.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(line.memberId) + '" data-settle-currency="' + esc(line.currency) + '" aria-label="Settle up: record a ' + esc(line.currency) + ' payment ' + (balance > 0 ? 'from ' : 'to ') + esc(member.display_name) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(line.currency) + ' account to record this payment"') + '>Settle up</button></span>';
     }).join('') + '</span></div>';
   }).join('')
     || '<div class="empty-state">Nobody else yet. Tap the + under the group name to add people.</div>';
-  document.getElementById('group-detail-count').textContent = activity.length + ' ' + (activity.length === 1 ? 'record' : 'records') + ': expenses, payments and adjustments in this group.';
-  document.getElementById('group-detail-activity').innerHTML = activity.length ? activity.map(rowMarkup).join('') : '<div class="empty-state">No activity in this group yet.</div>';
-  document.getElementById('group-detail-chart').innerHTML = groupChartMarkup(group);
+  // The list shows what the chart shows: same dates, currency and, after a tap on a bar, that month.
+  document.getElementById('group-detail-chart').innerHTML = groupChartMarkup(group, activity);
+  const scope = state.groupChart.scope;
+  const listed = scope ? activity.filter(tx => tx.currency === scope.currency && (!scope.from || tx.date.slice(0, 7) >= scope.from) && tx.date.slice(0, 7) <= scope.to && !(scope.mine && tx.kind === 'shared' && !(tx.mine > 0))) : activity;
+  // Like Splitwise: what was paid before the last time everyone was even stays folded.
+  const settledOn = scope && !scope.picked ? groupSettledOn(group, scope.currency) : '';
+  const old = settledOn ? listed.filter(tx => tx.date <= settledOn).length : 0, open = old && !state.groupChart.settled ? listed.filter(tx => tx.date > settledOn) : listed;
+  const fold = document.getElementById('group-settled');
+  fold.classList.toggle('hidden', !old);
+  fold.textContent = (state.groupChart.settled ? 'Hide ' : 'Show ') + old + ' settled';
+  document.getElementById('group-detail-count').textContent = (scope ? scope.label + ' · ' + scope.currency + ' · ' : '') + open.length + (open.length === 1 ? ' record' : ' records');
+  document.getElementById('group-detail-activity').innerHTML = open.length ? open.map(tx => paymentRow(tx) || rowMarkup(tx)).join('') : '<div class="empty-state">' + (old ? 'All settled up since ' + dateLabel(settledOn) + '.' : activity.length ? 'Nothing here. Try another period or currency.' : 'No activity in this group yet.') + '</div>';
+  document.getElementById('group-range-clear').classList.toggle('hidden', !scope?.picked);
 }
 
 // Spending together over time, one bar per month (Splitwise shows the same idea). Tap a bar to see who paid in that month.
 state.groupChart = { range:6, mine:false, currency:'', pick:'' };
 const monthShort = key => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleString('en-US', { month:'short' });
 const nextMonth = key => { const date = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 1); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'); };
-function groupChartMarkup(group) {
+function groupChartMarkup(group, activity) {
+  state.groupChart.scope = null;
   const config = state.groupChart, rows = state.transactions.filter(tx => tx.groupId === group.id && tx.kind === 'shared' && tx.status !== 'draft');
   if (!rows.length) return '<div class="empty-state">Nothing shared yet. Once you add expenses, each month shows up here.</div>';
   const counts = new Map();
   for (const tx of rows) counts.set(tx.currency, (counts.get(tx.currency) || 0) + 1);
+  for (const tx of activity) if (!counts.has(tx.currency)) counts.set(tx.currency, 0); // payments alone still need their currency here
   const currencies = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
   const currency = currencies.includes(config.currency) ? config.currency : currencies[0];
   const own = rows.filter(tx => tx.currency === currency), value = tx => config.mine ? tx.mine : tx.amount;
@@ -1080,30 +1098,43 @@ function groupChartMarkup(group) {
   const shown = months.slice(config.range ? -config.range : 0);
   const totals = new Map(shown.map(key => [key, 0])), counted = new Map(shown.map(key => [key, 0]));
   for (const tx of own) { const key = tx.date.slice(0, 7); if (totals.has(key)) { totals.set(key, totals.get(key) + value(tx)); counted.set(key, counted.get(key) + 1); } }
-  const biggest = Math.max(...totals.values(), 0.01), withData = shown.filter(key => counted.get(key));
-  const pick = totals.has(config.pick) ? config.pick : withData.at(-1) || shown.at(-1);
+  const biggest = Math.max(...totals.values(), 0.01);
+  const pick = totals.has(config.pick) ? config.pick : '';
   const sum = [...totals.values()].reduce((a, b) => a + b, 0), average = sum / Math.max(1, shown.filter(key => key <= today).length);
   const bars = shown.map((key, index) => {
     const amount = totals.get(key), year = key.slice(0, 4), label = monthShort(key) + (index === 0 || key.slice(5) === '01' ? ' ’' + year.slice(2) : '');
-    return '<button type="button" class="gc-col' + (key === pick ? ' is-picked' : '') + '" data-gchart-month="' + key + '" aria-pressed="' + (key === pick) + '" aria-label="' + monthShort(key) + ' ' + year + ': ' + esc(money(amount, currency)) + '"><span class="gc-bar"><i style="height:' + (amount ? Math.max(4, Math.round(amount / biggest * 100)) : 0) + '%"></i></span><small>' + esc(label) + '</small></button>';
+    return '<button type="button" class="gc-col' + (!pick || key === pick ? ' is-picked' : '') + '" data-gchart-month="' + key + '" aria-pressed="' + (key === pick) + '" aria-label="' + monthShort(key) + ' ' + year + ': ' + esc(money(amount, currency)) + '"><span class="gc-bar"><i style="height:' + (amount ? Math.max(4, Math.round(amount / biggest * 100)) : 0) + '%"></i></span><small>' + esc(label) + '</small></button>';
   }).join('');
-  const inMonth = own.filter(tx => tx.date.slice(0, 7) === pick), paid = new Map();
+  const inMonth = own.filter(tx => pick ? tx.date.slice(0, 7) === pick : totals.has(tx.date.slice(0, 7))), paid = new Map();
   for (const tx of inMonth) paid.set(tx.payerName, (paid.get(tx.payerName) || 0) + tx.amount);
   const paidRows = [...paid.entries()].sort((a, b) => b[1] - a[1]), paidMax = Math.max(...paid.values(), 0.01);
-  const choice = (name, attribute, on, label) => '<button type="button" ' + attribute + ' aria-pressed="' + on + '" class="' + (on ? 'active' : '') + '">' + label + '</button>';
-  return '<div class="gc-controls"><div class="gc-seg" role="group" aria-label="Period">' + [[6, '6 months'], [12, '12 months'], [0, 'All']].map(([range, label]) => choice(range, 'data-gchart-range="' + range + '"', config.range === range, label)).join('') + '</div>'
-    + '<div class="gc-seg" role="group" aria-label="What to add up">' + choice('total', 'data-gchart-mine="0"', !config.mine, 'Group total') + choice('mine', 'data-gchart-mine="1"', config.mine, 'My share') + '</div>'
-    + (currencies.length > 1 ? '<div class="gc-seg" role="group" aria-label="Currency">' + currencies.map(code => choice(code, 'data-gchart-currency="' + esc(code) + '"', code === currency, esc(code))).join('') + '</div>' : '') + '</div>'
+  const long = key => monthShort(key) + ' ' + key.slice(0, 4);
+  config.scope = { currency, mine:config.mine, picked:Boolean(pick), from:pick || (config.range ? shown[0] : ''), to:pick || shown.at(-1), label:pick ? long(pick) : config.range ? long(shown[0]) + ' – ' + long(shown.at(-1)) : 'All time' };
+  const pickOne = (name, label, options, value) => '<label class="pg-filter"><select data-gchart="' + name + '" aria-label="' + label + '">' + options.map(([key, text]) => '<option value="' + esc(String(key)) + '"' + (String(key) === String(value) ? ' selected' : '') + '>' + esc(text) + '</option>').join('') + '</select></label>';
+  return '<div class="pg-filters">' + pickOne('range', 'Period', [[6, '6 months'], [12, '12 months'], [0, 'All time']], config.range) + pickOne('mine', 'What to add up', [[0, 'Group total'], [1, 'My share']], config.mine ? 1 : 0) + (currencies.length > 1 ? pickOne('currency', 'Currency', currencies.map(code => [code, code]), currency) : '') + '</div>'
+    + '<div class="gc-body"><div class="gc-chart" role="group" aria-label="Spending together by month">' + bars + '</div>'
+    + '<div class="gc-side">'
     + '<div class="gc-summary"><div><span>' + (config.range ? 'Last ' + config.range + ' months' : 'All time') + '</span><strong>' + money(sum, currency) + '</strong></div><div><span>Monthly average</span><strong>' + money(average, currency) + '</strong></div></div>'
-    + '<div class="gc-chart" role="group" aria-label="Spending together by month">' + bars + '</div>'
-    + (pick ? '<div class="gc-month"><strong>' + monthShort(pick) + ' ' + pick.slice(0, 4) + ' · ' + money(totals.get(pick) || 0, currency) + '</strong><small>' + (counted.get(pick) || 0) + ' ' + (counted.get(pick) === 1 ? 'expense' : 'expenses') + (config.mine ? ' · your share' : ' · whole group') + '</small>'
-      + paidRows.map(([name, amount]) => '<div class="gc-paid"><span>' + esc(name === 'You' ? 'You paid' : name + ' paid') + '</span><span class="gc-paid-bar"><i style="width:' + Math.max(3, Math.round(amount / paidMax * 100)) + '%"></i></span><b>' + money(amount, currency) + '</b></div>').join('') + '</div>' : '');
+    + (inMonth.length || pick ? '<div class="gc-month"><strong>' + (pick ? monthShort(pick) + ' ' + pick.slice(0, 4) + ' · ' + money(totals.get(pick) || 0, currency) : 'Who paid') + '</strong><small>' + inMonth.length + ' ' + (inMonth.length === 1 ? 'expense' : 'expenses') + (config.mine ? ' · your share' : ' · whole group') + '</small>'
+      + paidRows.map(([name, amount]) => '<div class="gc-paid"><span>' + esc(name === 'You' ? 'You paid' : name + ' paid') + '</span><span class="gc-paid-bar"><i style="width:' + Math.max(3, Math.round(amount / paidMax * 100)) + '%"></i></span><b>' + money(amount, currency) + '</b></div>').join('') + '</div>' : '') + '</div></div>';
 }
-document.getElementById('group-detail-chart').addEventListener('click', event => {
-  const config = state.groupChart, range = event.target.closest('[data-gchart-range]'), mine = event.target.closest('[data-gchart-mine]'), code = event.target.closest('[data-gchart-currency]'), month = event.target.closest('[data-gchart-month]');
-  if (range) config.range = Number(range.dataset.gchartRange); else if (mine) config.mine = mine.dataset.gchartMine === '1'; else if (code) config.currency = code.dataset.gchartCurrency; else if (month) config.pick = month.dataset.gchartMonth; else return;
+document.getElementById('group-detail-chart').addEventListener('change', event => {
+  const name = event.target.dataset.gchart, value = event.target.value;
+  if (!name) return;
+  state.groupChart[name] = name === 'range' ? Number(value) : name === 'mine' ? value === '1' : value;
   renderGroupDetail();
+  document.querySelector('[data-gchart="' + name + '"]')?.focus();
 });
+document.getElementById('group-detail-chart').addEventListener('click', event => {
+  const month = event.target.closest('[data-gchart-month]');
+  if (!month) return;
+  const key = month.dataset.gchartMonth;
+  state.groupChart.pick = state.groupChart.pick === key ? '' : key;
+  renderGroupDetail();
+  document.querySelector('[data-gchart-month="' + key + '"]')?.focus();
+});
+document.getElementById('group-settled').addEventListener('click', () => { state.groupChart.settled = !state.groupChart.settled; renderGroupDetail(); });
+document.getElementById('group-range-clear').addEventListener('click', () => { state.groupChart.pick = ''; renderGroupDetail(); });
 
 function renderGroups() {
   const list = document.getElementById('group-list');
@@ -1112,10 +1143,15 @@ function renderGroups() {
     return;
   }
   list.innerHTML = '<div class="group-list">' + state.groups.map(group =>
-    '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><button type="button" class="group-icon icon-edit" data-icon-group="' + esc(group.id) + '" title="Change icon" aria-label="Change the icon of ' + esc(group.name) + '">' + icon(groupIconOf(group)) + '</button><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + groupNetLabel(group.id) + '</small></span><button type="button" class="group-expense-button" data-use-group="' + esc(group.name) + '">Add expense →</button></article>'
+    '<article class="group-card" data-open-group="' + esc(group.id) + '" role="button" tabindex="0" title="Open ' + esc(group.name) + '"><button type="button" class="group-icon icon-edit" data-icon-group="' + esc(group.id) + '" title="Change icon" aria-label="Change the icon of ' + esc(group.name) + '">' + icon(groupIconOf(group)) + '</button><span class="group-card-copy"><strong>' + esc(group.name) + '</strong><small>' + group.members.length + ' ' + (group.members.length === 1 ? 'person' : 'people') + '</small></span><span class="person-totals">' + (groupNets(group.id).map(net => '<span class="' + (net.balance > 0 ? 'owes-you' : 'you-owe') + '">' + (net.balance > 0 ? 'owed to you ' : 'you owe ') + '<b>' + money(Math.abs(net.balance), net.currency) + '</b></span>').join('') || '<span class="settled">settled</span>') + '</span><button type="button" class="pg-plus group-expense-button" data-use-group="' + esc(group.name) + '" aria-label="Add an expense to ' + esc(group.name) + '"><b>Add expense</b>' + icon('plus') + '</button></article>'
   ).join('') + '</div>';
 }
 // grouped: the row sits under its day's heading, so the date is not repeated in it. Lists without a heading keep the date.
+// Money that changed currency is an exchange, unless the person gave it a name of their own. The rate is inside, when it is opened.
+function shownTitle(tx) {
+  const exchange = tx.kind === 'transfer' && tx.destinationCurrency && tx.currency !== tx.destinationCurrency;
+  return exchange && /^(transfer(encia)?)?$/i.test(String(tx.title || '').trim()) ? 'Currency exchange' : tx.title;
+}
 function rowMarkup(tx, grouped, onAccount) {
   const shared = tx.kind === 'shared';
   const settlement = tx.kind === 'settlement_received' || tx.kind === 'settlement_paid';
@@ -1127,23 +1163,24 @@ function rowMarkup(tx, grouped, onAccount) {
   const detail = tx.status === 'draft'
     ? parts(['Needs your share and split', esc(tx.groupName || 'Imported shared balance')]) + when
     : tx.kind === 'shared_receivable'
-    ? parts([esc(tx.groupName || 'Imported shared balance'), esc(tx.account || 'Personal account')]) + when
+    ? esc(tx.account || 'Personal account') + when
     : tx.kind === 'shared_balance_adjustment'
     ? esc(tx.groupName || 'Imported shared balance') + when + (tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '')
     : settlement
-    ? parts([esc(tx.groupName || 'Shared'), esc(tx.account || 'Personal account')]) + when
+    ? parts([esc(inGroup), esc(tx.account || 'Personal account')]) + when
     : transfer
-    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + (tx.currency !== tx.destinationCurrency ? ' · received ' + money(tx.destinationAmount, tx.destinationCurrency) + ' at ' + exchangeRate(tx.amount, tx.currency, tx.destinationAmount).toFixed(3) : '') + when
+    ? esc(tx.sourceAccount || 'Source') + ' → ' + esc(tx.destinationAccount || 'Destination') + when
     : shared
-    ? parts([esc(tx.account), esc(inGroup), esc(tx.payerMemberId ? tx.payerName + ' paid' : 'You paid')]) + when
+    ? (grouped === true ? esc(tx.payerMemberId ? tx.payerName + ' paid' : tx.account || 'You paid') : parts([esc(tx.account), esc(inGroup), esc(tx.payerMemberId ? tx.payerName + ' paid' : 'You paid')])) + when
     : parts([esc(tx.account || 'Personal')]) + when;
   const incoming = tx.kind === 'settlement_received';
   const positive = incoming || tx.kind === 'income' || tx.kind === 'expense_refund' || (adjustment && tx.adjustmentDirection === 'increase');
-  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? dollarMark(tx) || 'Transfer' : tx.kind === 'shared_receivable' ? 'Shared balance · owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Expense';
-  const sign = transfer || tx.status === 'draft' ? '' : positive ? '+' : '−';
-  const title = esc(tx.title) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
+  const label = tx.status === 'draft' ? 'Needs split' : settlement ? (incoming ? 'Paid you back' : 'You paid back') : transfer ? 'Transfer' : tx.kind === 'shared_receivable' ? 'Owed to you' : adjustment ? (tx.category === 'Loan' ? (tx.adjustmentDirection === 'increase' ? 'You borrowed' : 'You lent') : grouped === true ? (tx.adjustmentDirection === 'increase' ? 'Adjusted up' : 'Adjusted down') : 'Balance adjustment') : shared ? 'Your share' : tx.kind === 'income' ? 'Income' : tx.kind === 'expense_refund' ? 'Purchase refund' : 'Expense';
+  const tone = tx.status === 'draft' ? 'is-draft' : onAccount === true ? 'is-flat' : transfer || adjustment || tx.kind === 'shared_receivable' || tx.kind === 'settlement_paid' ? 'is-flat' : positive ? 'is-in' : 'is-out';
+  const sign = transfer || tx.status === 'draft' || (grouped === true && adjustment) ? '' : positive ? '+' : '−';
+  const title = esc(shownTitle(tx)) + (shared ? '<span class="shared-tag">SHARED</span>' : '') + (tx.status === 'draft' ? '<span class="shared-tag">NEEDS REVIEW</span>' : '');
   const editable = ['personal_expense', 'income', 'balance_adjustment', 'transfer', 'shared', 'settlement_received', 'settlement_paid', 'shared_receivable', 'expense_refund'].includes(tx.kind);
-  return '<div class="transaction-row" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + [esc(settlement || transfer ? label : tx.category || label), detail].filter(Boolean).join(' · ') + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' && !onAccount ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + (onAccount && shared && tx.status !== 'draft' && Math.abs(tx.amount - tx.mine) > 0.004 ? 'Your share ' + money(tx.mine, tx.currency) : label) + '</small>' + '</div></div>';
+  return '<div class="transaction-row ' + tone + '" data-swipe="' + esc(tx.id) + '"' + (editable ? ' data-swipe-edit' : '') + '>' + iconTile(tx, 'transaction-icon') + '<div class="transaction-info"><strong>' + (editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + title + '</button>' : title) + '</strong><small>' + [esc(tx.kind === 'shared_receivable' ? 'Shared balance' : settlement || transfer ? label : tx.category || label), detail].filter(Boolean).join(' · ') + '</small>' + (tx.receiptPath ? '<button type="button" class="receipt-open" data-receipt-path="' + esc(tx.receiptPath) + '">View receipt</button>' : '') + '</div><div class="transaction-meta"><strong>' + sign + money(shared && tx.status !== 'draft' && !onAccount ? tx.mine : tx.amount, tx.currency) + '</strong><small>' + (grouped === true && !onAccount && (settlement || transfer || tx.kind === 'personal_expense' || tx.kind === 'income') && tx.status !== 'draft' ? '' : onAccount && shared && tx.status !== 'draft' && Math.abs(tx.amount - tx.mine) > 0.004 ? 'Your share ' + money(tx.mine, tx.currency) : label) + '</small>' + '</div></div>';
 }
 
 function clearReceiptSelection() {
@@ -1275,6 +1312,7 @@ function filteredTransactions() {
   const type = document.getElementById('filter-type').value;
   const currency = document.getElementById('filter-currency').value;
   const accountId = document.getElementById('filter-account').value || 'all';
+  const category = document.getElementById('filter-category').value || 'all';
   const start = document.getElementById('filter-start-date').value;
   const end = document.getElementById('filter-end-date').value;
   const status = document.getElementById('transaction-filter-status');
@@ -1287,8 +1325,8 @@ function filteredTransactions() {
   const accountIds = accountId === 'all' ? null : accountIdsLike(accountId);
   const matches = state.transactions.filter(tx => {
     const kindMatch = type === 'all' || (type === 'settlement' ? tx.kind.startsWith('settlement_') : tx.kind === type);
-    const searchText = [tx.title, tx.category, tx.account, tx.sourceAccount, tx.destinationAccount, tx.groupName, tx.payerName, tx.counterpartyName, ...tx.friends].join(' ');
-    return kindMatch && (!accountIds || accountIds.has(tx.accountId) || accountIds.has(tx.sourceAccountId) || accountIds.has(tx.destinationAccountId)) && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchable(searchText).includes(search));
+    const searchText = [tx.title, shownTitle(tx), tx.category, tx.account, tx.sourceAccount, tx.destinationAccount, tx.groupName, tx.payerName, tx.counterpartyName, ...tx.friends].join(' ');
+    return kindMatch && (category === 'all' || (tx.category || 'Uncategorized') === category) && (!accountIds || accountIds.has(tx.accountId) || accountIds.has(tx.sourceAccountId) || accountIds.has(tx.destinationAccountId)) && (currency === 'all' || tx.currency === currency) && (!start || tx.date >= start) && (!end || tx.date <= end) && (!search || searchable(searchText).includes(search));
   });
   status.textContent = matches.length === state.transactions.length
     ? matches.length + ' transactions'
@@ -1300,7 +1338,7 @@ function filteredTransactions() {
 const TRANSACTIONS_PAGE = 100;
 let transactionsShown = TRANSACTIONS_PAGE;
 function refilterTransactions() { transactionsShown = TRANSACTIONS_PAGE; renderTransactions(); }
-const txFiltersActive = () => Boolean(document.getElementById('transaction-search').value.trim() || ['filter-type', 'filter-currency', 'filter-account'].some(id => document.getElementById(id).value !== 'all') || document.getElementById('filter-start-date').value || document.getElementById('filter-end-date').value);
+const txFiltersActive = () => Boolean(document.getElementById('transaction-search').value.trim() || ['filter-type', 'filter-currency', 'filter-account', 'filter-category'].some(id => document.getElementById(id).value !== 'all') || document.getElementById('filter-start-date').value || document.getElementById('filter-end-date').value);
 // Search results cross months, so they are grouped by day with the year.
 function resultsMarkup(rows) {
   let day = '';
@@ -2442,7 +2480,7 @@ function renderLegend() {
   document.getElementById('chart-total').textContent = money(total, state.spendCurrency);
   if (!active.length) {
     document.getElementById('category-legend').innerHTML = '<div class="empty-state">Your category breakdown will appear here.</div>';
-    document.getElementById('spend-donut').style.background = 'conic-gradient(#EDEFF2 0 100%)';
+    document.getElementById('spend-donut').style.background = 'conic-gradient(#EEEEE9 0 100%)';
     return;
   }
   let stop = 0;
@@ -2645,11 +2683,11 @@ function budgetSection(kind, currency, range, unit) {
   const rest = [...totals].filter(([name, amount]) => !planned.has(name) && Math.abs(amount) >= 0.005).sort((a, b) => b[1] - a[1]);
   const plan = budgets.reduce((sum, budget) => sum + budgetAmount(budget, unit, range), 0);
   const cards = budgets.length ? '<div class="budget-list">' + budgets.map(budget => budgetRow(budget, totals.get(budget.category) || 0, total, unit, range)).join('') + '</div>'
-    : '<div class="empty-state">' + (income ? 'No income plan in ' + esc(currency) + ' yet. Set how much you expect from each source every month.' : 'No spending budgets in ' + esc(currency) + ' yet. Set a monthly limit for a category to track it.') + '</div>';
+    : '<div class="empty-state">' + (income ? 'No income plan yet.' : 'No budgets yet.') + '</div>';
   const others = rest.length ? '<div class="budget-rest"><h3>Without a budget</h3>' + rest.map(([name, amount]) =>
     '<div class="budget-rest-row"><span class="with-icon">' + icon(categoryIcon(name)) + esc(name) + '</span><small>' + (total > 0 && amount > 0 ? Math.round(amount / total * 100) + '%' : '') + '</small><b>' + money(amount, currency) + '</b>' +
     (name === 'Uncategorized' ? '<i></i>' : '<button type="button" data-plan-kind="' + kind + '" data-plan-category="' + esc(name) + '" aria-label="Set a monthly budget for ' + esc(name) + '">Set budget</button>') + '</div>').join('') + '</div>' : '';
-  return { total, plan, html:'<section class="budget-section"><div class="budget-section-head"><div><h2>' + (income ? 'Income by source' : 'Spending by category') + '</h2><p>' + (income ? 'What you expected and what came in.' : 'Your own spending and your share of shared expenses.') + '</p></div><button type="button" class="budget-add" data-add-budget="' + kind + '">＋ ' + (income ? 'Income' : 'Spending') + '</button></div>' + cards + others + '</section>' };
+  return { total, plan, html:'<section class="budget-section"><div class="budget-section-head"><h2>' + (income ? 'Income <small>by source</small>' : 'Spending <small>by category</small>') + '</h2><button type="button" class="budget-add" data-add-budget="' + kind + '" aria-label="' + (income ? 'Add income source' : 'Add spending category') + '"><span>' + (income ? 'Add source' : 'Add category') + '</span>' + icon('plus') + '</button></div>' + cards + others + '</section>' };
 }
 
 /* ---------- Next year's budget ---------- */
@@ -2697,12 +2735,16 @@ function renderBudgets() {
   select.value = currency;
   document.getElementById('budget-period-label').textContent = range.label;
   document.querySelectorAll('[data-budget-unit]').forEach(button => { const active = button.dataset.budgetUnit === unit; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
-  document.getElementById('budget-period-note').textContent = unit === 'year' ? 'Yearly amounts add up your twelve monthly budgets, including months with a different amount.' : 'Your monthly budget is the base. The year adds up its months.';
+  document.getElementById('budget-period-note').textContent = '';
   const income = budgetSection('income', currency, range, unit);
   const spending = budgetSection('expense', currency, range, unit);
   const signed = value => (value < -0.004 ? '−' : '') + money(Math.abs(value), currency);
-  const stat = (label, actual, plan) => '<article class="shared-stat"><span>' + label + '</span><strong>' + signed(actual) + '</strong><small>' + signed(plan) + ' planned</small></article>';
-  document.getElementById('budget-summary').innerHTML = stat('Income', income.total, income.plan) + stat('Spending', spending.total, spending.plan) + stat('Income minus spending', income.total - spending.total, income.plan - spending.plan);
+  // Income − spending = what is left. Each one says in a few words how it goes against its plan.
+  const stat = (sign, label, actual, note, tone = '') => '<article class="shared-stat' + tone + '"><i aria-hidden="true">' + sign + '</i><span>' + label + '</span><strong>' + signed(actual) + '</strong><small>' + note + '</small></article>';
+  const saved = income.total - spending.total, gap = roundCents(spending.plan - spending.total);
+  const earned = income.plan > 0 ? 'of ' + money(income.plan, currency) + ' expected' : 'What came in';
+  const spent = spending.plan > 0 ? 'of ' + money(spending.plan, currency) + ' budgeted' + (gap < 0 ? ' · <b>' + money(-gap, currency) + ' over</b>' : '') : 'What went out';
+  document.getElementById('budget-summary').innerHTML = stat('', 'Income', income.total, earned) + stat('−', 'Spending', spending.total, spent) + stat('=', saved < -0.004 ? 'Short' : 'Left over', saved, saved < -0.004 ? 'You spent more than came in' : income.total > 0 ? Math.round(saved / income.total * 100) + '% of your income' : 'Income minus spending', Math.abs(saved) > 0.004 ? saved < 0 ? ' stat-neg' : ' stat-pos' : '');
   renderBudgetYear();
   document.getElementById('budget-grid').innerHTML = '<div class="budget-columns">' + income.html + spending.html + '</div>';
 }
@@ -4068,6 +4110,7 @@ document.getElementById('new-account-group').addEventListener('change', event =>
 });
 document.getElementById('group-edit-form').addEventListener('submit', saveGroupEditor);
 document.getElementById('group-edit-cancel').addEventListener('click', closeGroupEditor);
+document.getElementById('group-edit-close').addEventListener('click', closeGroupEditor);
 document.getElementById('group-edit-modal').addEventListener('click', event => { if (event.target.id === 'group-edit-modal') closeGroupEditor(); });
 document.getElementById('group-edit-type').addEventListener('change', event => {
   if (!groupEditor || groupEditor.nameTouched) return;
@@ -4324,7 +4367,7 @@ document.getElementById('group-detail-people').addEventListener('click', event =
   const button = event.target.closest('[data-settle-member]');
   if (button && !button.disabled) openSettlementModal(button.dataset.settleMember, button.dataset.settleCurrency);
 });
-document.getElementById('group-detail-activity').addEventListener('click', event => {
+for (const id of ['group-detail-activity', 'shared-recent']) document.getElementById(id).addEventListener('click', event => {
   const receipt = event.target.closest('[data-receipt-path]');
   if (receipt) openPrivateReceipt(receipt.dataset.receiptPath);
   const edit = event.target.closest('[data-edit-transaction]');
@@ -4460,7 +4503,7 @@ for (const listId of ['recent-transactions', 'all-transactions']) document.getEl
 });
 document.getElementById('all-transactions').addEventListener('click', event => { if (event.target.closest('[data-more-transactions]')) { transactionsShown += TRANSACTIONS_PAGE; renderTransactions(); } });
 document.getElementById('transaction-search').addEventListener('input', refilterTransactions);
-for (const id of ['filter-type', 'filter-currency', 'filter-account', 'filter-start-date', 'filter-end-date']) document.getElementById(id).addEventListener('change', refilterTransactions);
+for (const id of ['filter-type', 'filter-currency', 'filter-account', 'filter-category', 'filter-start-date', 'filter-end-date']) document.getElementById(id).addEventListener('change', refilterTransactions);
 document.getElementById('transaction-filters-toggle').addEventListener('click', event => {
   const panel = document.getElementById('transaction-filters');
   const expanded = panel.classList.toggle('hidden') === false;
@@ -4471,6 +4514,7 @@ document.getElementById('clear-transaction-filters').addEventListener('click', (
   document.getElementById('filter-type').value = 'all';
   document.getElementById('filter-currency').value = 'all';
   document.getElementById('filter-account').value = 'all';
+  document.getElementById('filter-category').value = 'all';
   document.getElementById('filter-start-date').value = '';
   document.getElementById('filter-end-date').value = '';
   refilterTransactions();

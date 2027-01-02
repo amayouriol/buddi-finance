@@ -5,16 +5,16 @@
 // Needs supabase/migrations/202612240001_trips.sql. Without it the feature stays hidden and nothing breaks.
 (() => {
   const KINDS = [
-    { key:'flight', label:'Flight', color:'#4F7DF3' },
-    { key:'hotel', label:'Hotel', color:'#8B5CD6' },
-    { key:'food', label:'Food', color:'#F2A03D' },
-    { key:'transport', label:'Transport', color:'#3DB8A5' },
-    { key:'souvenir', label:'Souvenir', color:'#E8638A' },
-    { key:'activities', label:'Activities', color:'#7DBE3F' }
+    { key:'flight', label:'Flight', color:'#1F4A3A' },
+    { key:'hotel', label:'Hotel', color:'#33550F' },
+    { key:'food', label:'Food', color:'#7FA11B' },
+    { key:'transport', label:'Transport', color:'#CEF62E' },
+    { key:'souvenir', label:'Souvenir', color:'#77746C' },
+    { key:'activities', label:'Activities', color:'#A8A59C' }
   ];
-  const NO_KIND = { key:'', label:'No type', color:'#C9CCD1' };
+  const NO_KIND = { key:'', label:'No type', color:'#D2CFC6' };
   // Built-in types plus any text the user typed: those are stored lower-cased and trimmed (max 40 characters).
-  const CUSTOM_COLORS = ['#5B8DEF', '#C77DFF', '#F2994A', '#2EC4B6', '#EF6F8E', '#8AC926', '#B08968', '#4D9DE0', '#E5B800', '#7F8CFF'];
+  const CUSTOM_COLORS = ['#E9F4A6', '#161614', '#33550F', '#7FA11B', '#CEF62E', '#77746C', '#A8A59C', '#E9F4A6', '#161614', '#33550F'];
   const hashText = text => { let h = 0; for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
   const kindOf = key => KINDS.find(kind => kind.key === key) || (key ? { key, label:key.charAt(0).toUpperCase() + key.slice(1), color:CUSTOM_COLORS[hashText(key) % CUSTOM_COLORS.length] } : NO_KIND);
   const normalizeKind = text => {
@@ -103,19 +103,32 @@
       byId('trips-body').innerHTML = guessBanner() + '<div class="trips-empty"><b>No trips yet</b><span>Create one, then tag your Travel expenses with it.</span><button type="button" class="primary-button" data-trip-new>＋ New trip</button></div>' + reviewPanels() + untaggedPanels();
       return;
     }
+    const found = homeTrip(), lead = found && sorted.find(stat => stat.trip.id === found.trip.id);
+    // Newest first; a trip without dates goes last. The bar is measured against the most expensive trip, so they can be compared at a glance.
+    const rest = sorted.filter(stat => stat !== lead).sort((a, b) => (b.trip.start_date || '').localeCompare(a.trip.start_date || '') || b.total - a.total);
     const max = Math.max(...sorted.map(stat => stat.total), 1);
-    const bars = sorted.map(stat => {
-      const parts = [...stat.kinds].sort((a, b) => (a[0] === '') - (b[0] === '') || b[1] - a[1]).map(([key, value]) => '<i style="width:' + (value / max * 100) + '%;background:' + kindOf(key).color + '" title="' + esc(kindOf(key).label + ' · ' + whole(value, main)) + '"></i>').join('');
-      return '<button type="button" class="trip-bar-row" data-trip-open="' + esc(stat.trip.id) + '"><span class="trip-bar-name">' + esc(stat.trip.name) + guessBadge(stat.trip) + '</span><span class="trip-bar"><span class="trip-bar-track">' + parts + '</span></span><b>' + whole(stat.total, main) + '</b></button>';
-    }).join('');
-    const legend = KINDS.concat(customKinds().map(kindOf), [NO_KIND]).map(kind => '<span><i style="background:' + kind.color + '"></i>' + esc(kind.label) + '</span>').join('');
-    const rows = sorted.map(stat => {
-      const budget = stat.budget === null ? '' : '<small class="' + (stat.total > stat.budget ? 'over' : '') + '">' + Math.round(stat.total / (stat.budget || 1) * 100) + '% of ' + whole(stat.budget, main) + '</small>';
-      return '<tr data-trip-open="' + esc(stat.trip.id) + '" tabindex="0"><td><b>' + esc(stat.trip.name) + '</b>' + guessBadge(stat.trip) + budget + '</td><td>' + esc(datesText(stat.trip)) + '</td><td>' + (stat.days ?? '–') + '</td><td><b>' + whole(stat.total, main) + '</b></td><td>' + (stat.perDay === null ? '–' : whole(stat.perDay, main)) + '</td></tr>';
-    }).join('');
-    byId('trips-body').innerHTML = guessBanner() +
-      '<div class="trips-grid"><section class="panel"><div class="panel-heading"><div><h2>Total by trip and by type</h2><p>Only your share of shared expenses. In ' + esc(main) + '.</p></div></div><div class="trip-bars">' + bars + '</div><div class="trip-legend">' + legend + '</div></section>' +
-      '<section class="panel"><div class="panel-heading"><div><h2>Compare trips</h2><p>Press a trip to see where the money went.</p></div></div><div class="trip-table-wrap"><table class="trip-table"><thead><tr><th>Trip</th><th>Dates</th><th>Days</th><th>Total</th><th>Per day</th></tr></thead><tbody>' + rows + '</tbody></table></div></section></div>' + reviewPanels() + untaggedPanels();
+    byId('trips-body').innerHTML = guessBanner() + (lead ? leadMarkup(lead, found.phase, main) : '') +
+      (rest.length ? '<div class="trips-title"><h2>' + (lead ? 'Other trips' : 'Your trips') + '</h2></div><div class="trip-tickets">' + rest.map(stat => ticketMarkup(stat, max, main)).join('') + '</div>' : '') + reviewPanels() + untaggedPanels();
+  }
+  const budgetText = (stat, main) => stat.budget === null ? '' : '<small class="' + (stat.total > stat.budget ? 'over' : '') + '">' + Math.round(stat.total / (stat.budget || 1) * 100) + '% of ' + whole(stat.budget, main) + '</small>';
+  const countdown = (trip, phase) => {
+    if (phase === 'active') return trip.end_date ? 'Day ' + (daysBetween(trip.start_date, isoToday()) + 1) + ' of ' + tripDays(trip) : 'Happening now';
+    const left = daysBetween(isoToday(), trip.start_date);
+    return left === 1 ? 'Tomorrow' : 'In ' + left + ' days';
+  };
+  const registerButtons = trip => '<div class="hm-trip-actions">' + [['voice', 'mic', 'Voice'], ['manual', 'pencil', 'Manual'], ['split', 'users', 'Split a bill']].map(([mode, name, label]) => '<button type="button" data-trip-register="' + esc(trip.id) + '" data-trip-mode="' + mode + '">' + icon(name) + label + '</button>').join('') + '</div>';
+  const tripArt = () => typeof HOME_ART === 'undefined' ? '' : HOME_ART.trip;
+  function leadMarkup(stat, phase, main) {
+    const trip = stat.trip;
+    return '<section class="hm-trip trip-lead">' + tripArt() + '<div class="hm-trip-copy"><span class="hm-label">' + (phase === 'active' ? 'Trip in progress' : 'Next trip') + '</span><strong><button type="button" data-trip-open="' + esc(trip.id) + '">' + esc(trip.name) + '</button></strong><b>' + countdown(trip, phase) + '</b><small>' + esc(datesText(trip)) + '<br>' + (stat.total ? 'Spent ' + whole(stat.total, main) : 'Nothing spent yet') + (stat.budget === null ? '' : ' of ' + whole(stat.budget, main)) + '</small></div>' + registerButtons(trip) + '</section>';
+  }
+  function ticketMarkup(stat, max, main) {
+    const kinds = [...stat.kinds].sort((a, b) => (a[0] === '') - (b[0] === '') || b[1] - a[1]);
+    const bar = kinds.map(([key, value]) => '<i style="width:' + (value / max * 100) + '%;background:' + kindOf(key).color + '" title="' + esc(kindOf(key).label + ' · ' + whole(value, main)) + '"></i>').join('');
+    const top = kinds.slice(0, 3).map(([key, value]) => '<span><i style="background:' + kindOf(key).color + '"></i>' + esc(kindOf(key).label) + ' ' + whole(value, main) + '</span>').join('');
+    return '<button type="button" class="trip-ticket" data-trip-open="' + esc(stat.trip.id) + '"><span class="trip-ticket-main"><b>' + esc(stat.trip.name) + guessBadge(stat.trip) + '</b><small>' + esc(datesText(stat.trip)) + (stat.days ? ' · ' + stat.days + (stat.days === 1 ? ' day' : ' days') : '') + '</small>' +
+      (kinds.length ? '<span class="trip-ticket-bar">' + bar + '</span><span class="trip-ticket-kinds">' + top + '</span>' : '<small>Nothing spent yet</small>') + '</span>' +
+      '<span class="trip-ticket-stub"><strong>' + whole(stat.total, main) + '</strong>' + (stat.perDay ? '<small>' + whole(stat.perDay, main) + ' a day</small>' : '') + budgetText(stat, main) + '</span></button>';
   }
 
   const guessBadge = trip => trip.is_guess ? '<span class="trip-guess">guess</span>' : '';
@@ -178,7 +191,7 @@
   function friendsMarkup(trip) {
     const group = tripGroup(trip);
     if (!group) return T.groupReady === false ? '' : '<p class="trip-friends"><button type="button" class="trip-link" data-trip-edit="' + esc(trip.id) + '">Travelling with friends? Link a group</button></p>';
-    const faces = (group.members || []).map(member => '<span class="trip-friend"><i style="background:' + esc(typeof memberColor === 'function' ? memberColor(member.id) : '#C9CCD1') + '">' + esc(member.display_name.charAt(0).toUpperCase()) + '</i>' + esc(member.display_name) + '</span>').join('');
+    const faces = (group.members || []).map(member => '<span class="trip-friend"><i style="background:' + esc(typeof memberColor === 'function' ? memberColor(member.id) : '#D2CFC6') + '">' + esc(member.display_name.charAt(0).toUpperCase()) + '</i>' + esc(member.display_name) + '</span>').join('');
     return '<p class="trip-friends">Travelling with <b>' + esc(group.name) + '</b> ' + faces + ' <button type="button" class="trip-link" data-trip-edit="' + esc(trip.id) + '">Change</button></p>';
   }
   // Same sign rules as calculateFriendBalances: a positive number is what that person owes you on this trip.
@@ -195,7 +208,7 @@
     if (!any) return '';
     const rows = [...nets.values()].filter(item => Math.abs(item.balance) >= 0.005 && memberFor(item.memberId)).sort((a, b) => a.currency.localeCompare(b.currency) || memberFor(a.memberId).display_name.localeCompare(memberFor(b.memberId).display_name))
       .map(item => { const name = memberFor(item.memberId).display_name; return '<li><span>' + (item.balance > 0 ? esc(name) + ' owes you' : 'You owe ' + esc(name)) + '</span><b>' + esc(money(Math.abs(item.balance), item.currency)) + '</b></li>'; }).join('');
-    return '<section class="panel trip-split"><div class="panel-heading"><div><h2>Split on this trip</h2><p>From the expenses you shared on this trip.</p></div><button type="button" class="cancel-button" data-trip-go="shared">Open Shared with you</button></div>' + (rows ? '<ul class="trip-ex-list">' + rows + '</ul>' : '<p class="trip-none">Nothing is owed on this trip.</p>') + '</section>';
+    return '<section class="panel trip-split"><div class="panel-heading"><div><h2>Split on this trip</h2></div><button type="button" class="pg-edge" data-trip-go="shared">Open Shared with you</button></div>' + (rows ? '<ul class="trip-ex-list">' + rows + '</ul>' : '<p class="trip-none">Nothing is owed on this trip.</p>') + '</section>';
   }
   function tripDetailMarkup(main, stat) {
     const trip = stat.trip, all = tripItems(trip.id), kindF = T.kindFilter, dayF = T.dayFilter;
@@ -203,10 +216,11 @@
     const dayMatch = item => !dayF || item.day === dayF;
     const forTypes = all.filter(dayMatch), forDays = all.filter(kindMatch), shown = all.filter(item => kindMatch(item) && dayMatch(item));
     const guess = guessBadge(trip);
-    const budgetBar = stat.budget === null ? '' : '<div class="trip-budget" role="img" aria-label="' + Math.round(stat.total / (stat.budget || 1) * 100) + '% of budget"><span class="' + (stat.total > stat.budget ? 'over' : '') + '" style="width:' + Math.min(100, stat.total / (stat.budget || 1) * 100) + '%"></span></div><small>' + esc(whole(stat.total, main)) + ' of ' + esc(whole(stat.budget, main)) + ' budget</small>';
-    const head = '<section class="panel trip-detail-head"><div><button type="button" class="group-back" data-trip-back aria-label="Back to trips">← Trips</button><h2>' + esc(trip.name) + guess + '</h2><p>' + esc(datesText(trip)) + (stat.days ? ' · ' + stat.days + ' days' : '') + '</p>' + friendsMarkup(trip) + '</div>' +
-      '<div class="trip-detail-numbers"><div><small>Total</small><b>' + whole(stat.total, main) + '</b></div><div><small>Per day</small><b>' + (stat.perDay === null ? '–' : whole(stat.perDay, main)) + '</b></div><div><small>Expenses</small><b>' + stat.count + '</b></div></div>' + budgetBar +
-      '<div class="trip-detail-actions"><button type="button" class="cancel-button" data-trip-edit="' + esc(trip.id) + '">Edit trip</button><button type="button" class="primary-button" data-trip-register="' + esc(trip.id) + '" data-trip-mode="voice" aria-label="Voice"><span data-icon="mic"></span><span class="qa-label"> Voice</span></button><button type="button" class="secondary-button" data-trip-register="' + esc(trip.id) + '" data-trip-mode="manual" aria-label="Manual"><span data-icon="pencil"></span><span class="qa-label"> Manual</span></button><button type="button" class="secondary-button" data-trip-register="' + esc(trip.id) + '" data-trip-mode="split" aria-label="Split a bill"><span data-icon="users"></span><span class="qa-label"> Split</span></button></div></section>';
+    const used = Math.round(stat.total / (stat.budget || 1) * 100);
+    const budgetBar = stat.budget === null ? '' : '<div class="trip-head-budget"><div class="trip-budget" role="img" aria-label="' + used + '% of budget"><span class="' + (stat.total > stat.budget ? 'over' : '') + '" style="width:' + Math.min(100, used) + '%"></span></div><small>' + used + '% of ' + esc(whole(stat.budget, main)) + '</small></div>';
+    const head = '<button type="button" class="group-back" data-trip-back aria-label="Back to trips">← Trips</button><section class="hm-trip trip-lead trip-detail-head">' + tripArt() + '<div class="hm-trip-copy"><strong>' + esc(trip.name) + guess + '</strong><small>' + esc(datesText(trip)) + (stat.days ? ' · ' + stat.days + (stat.days === 1 ? ' day' : ' days') : '') + '</small></div>' +
+      '<div class="trip-detail-numbers"><div><small>Spent</small><b>' + whole(stat.total, main) + '</b></div>' + (stat.perDay === null ? '' : '<div><small>Per day</small><b>' + whole(stat.perDay, main) + '</b></div>') + '<div><small>Expenses</small><b>' + stat.count + '</b></div></div>' + budgetBar + registerButtons(trip) + '</section>' +
+      '<div class="trip-under">' + (friendsMarkup(trip) || '<span></span>') + '<button type="button" class="pg-edge" data-trip-edit="' + esc(trip.id) + '">' + icon('pencil') + 'Edit trip</button></div>';
     if (!all.length) return head + '<div class="trips-empty"><b>No expenses in this trip yet</b><span>Register one and it will show up here.</span></div>';
     // By type: one row per type, the bar is its share of the biggest one. Respects the day filter.
     const byKind = new Map();
@@ -239,8 +253,8 @@
     const rows = ordered.slice(0, limit).map(item => '<li><span class="trip-ex-date">' + esc(shortDate(item.day)) + '</span><span class="trip-ex-title">' + esc(item.tx.title) + '</span><span class="trip-ex-kind"><i style="background:' + kindOf(item.kind).color + '"></i>' + esc(kindOf(item.kind).label) + '</span><b>' + esc(money(item.value, main)) + '</b></li>').join('');
     const chips = active ? '<div class="trip-chips">' + (kindF ? '<span class="trip-chip">' + esc(kindOf(kindF === NONE ? '' : kindF).label) + ' <button type="button" aria-label="Clear type filter" data-clear-filter="kind">×</button></span>' : '') + (dayF ? '<span class="trip-chip">' + esc(longDate(dayF)) + ' <button type="button" aria-label="Clear day filter" data-clear-filter="day">×</button></span>' : '') + '<span class="trip-chip-total">' + shown.length + ' expenses · ' + esc(whole(shown.reduce((sum, item) => sum + item.value, 0), main)) + '</span><button type="button" class="trip-link" data-clear-filter="all">Clear all</button></div>' : '';
     const more = ordered.length > limit ? '<button type="button" class="trip-link" data-trip-showall>Show all ' + ordered.length + '</button>' : T.showAll && ordered.length > (active ? 8 : 5) ? '<button type="button" class="trip-link" data-trip-showall>Show fewer</button>' : '';
-    return head + splitMarkup(trip) + '<div class="trips-grid"><section class="panel"><div class="panel-heading"><div><h2>By type</h2><p>Press a type to zoom in.</p></div></div><div class="trip-types">' + typeChart + '</div></section>' +
-      '<section class="panel"><div class="panel-heading"><div><h2>By day</h2><p>Press a day to zoom in.</p></div></div><div class="trip-days" role="group" aria-label="Spending by day">' + dayChart + '</div></section></div>' +
+    return head + splitMarkup(trip) + '<div class="trips-grid"><section class="panel"><div class="panel-heading"><div><h2>Spending <small>by type</small></h2></div></div><div class="trip-types">' + typeChart + '</div></section>' +
+      '<section class="panel"><div class="panel-heading"><div><h2>Spending <small>by day</small></h2></div></div><div class="trip-days" role="group" aria-label="Spending by day">' + dayChart + '</div></section></div>' +
       '<section class="panel"><div class="panel-heading"><div><h2>' + (active ? 'Matching expenses' : 'Biggest expenses') + '</h2></div></div>' + chips + (rows ? '<ul class="trip-ex-list">' + rows + '</ul>' : '<p class="trip-none">Nothing matches these filters.</p>') + more + '</section>';
   }
 
@@ -259,7 +273,7 @@
     const list = untaggedList();
     if (!list.length) return '';
     const shown = list.slice(0, 40);
-    return '<section class="panel trip-untagged"><div class="panel-heading"><div><h2>Travel expenses without a trip</h2><p>' + list.length + (list.length === 1 ? ' expense is' : ' expenses are') + ' not in any trip yet. Pick the trip and type for each one; nothing changes until you do.</p></div></div>' +
+    return '<section class="panel trip-untagged"><div class="panel-heading"><div><h2>Travel expenses <small>without a trip</small></h2></div></div>' +
       '<div class="trip-untagged-list">' + shown.map(tx => '<div class="trip-untagged-row" data-tx="' + esc(tx.id) + '"><span class="trip-untagged-date">' + esc(shortDate(tx.date) + ' ' + tx.date.slice(0, 4)) + '</span><span class="trip-untagged-title">' + esc(tx.title) + '</span><b>' + esc(money(personalSpend(tx), tx.currency)) + '</b>' +
         '<select aria-label="Trip" data-untagged="trip">' + tripOptions('') + '<option value="__new">＋ New trip…</option></select><select aria-label="Type" data-untagged="kind">' + kindOptions('') + '</select></div>').join('') + '</div>' +
       (list.length > shown.length ? '<p class="trip-more">Showing the latest ' + shown.length + '. Tag these and the rest appear.</p>' : '') + '</section>';
@@ -287,26 +301,17 @@
     return next ? { trip:next, phase:'upcoming' } : null;
   }
   function renderHome() {
-    // The next trip is the first block of Home, right under the greeting.
-    const heading = document.querySelector('#overview-view .page-heading');
-    let card = byId('trip-home');
-    if (!card) {
-      if (!heading) return;
-      heading.insertAdjacentHTML('afterend', '<section class="trip-home hidden" id="trip-home" aria-label="Next trip"></section>');
-      card = byId('trip-home');
-    } else if (heading && card.previousElementSibling !== heading) heading.after(card);
     const found = T.ready ? homeTrip() : null;
-    card.classList.toggle('hidden', !found);
-    if (!found) return;
+    window.buddiHomeTrip = null;
+    if (!found) { window.renderHome?.(); return; }
     const { trip, phase } = found, today = isoToday(), { main, stats } = summarize(), stat = stats.find(item => item.trip.id === trip.id);
     let headline;
     if (phase === 'active') headline = trip.end_date ? 'Day ' + (daysBetween(trip.start_date, today) + 1) + ' of ' + tripDays(trip) : 'Happening now';
     else { const left = daysBetween(today, trip.start_date); headline = left === 1 ? 'tomorrow' : 'in ' + left + ' days'; }
     const spent = stat ? stat.total : 0;
     const line = trip.budget !== null && stat?.budget !== null ? 'Spent ' + whole(spent, main) + ' of ' + whole(stat.budget, main) + ' budget' : spent ? 'Spent ' + whole(spent, main) + ' so far' : 'Nothing spent yet';
-    card.innerHTML = '<div><span class="trip-home-label">' + (phase === 'active' ? 'Trip in progress' : 'Next trip') + '</span><strong>' + esc(trip.name) + ' · ' + esc(headline) + '</strong><small>' + esc(datesText(trip)) + ' · ' + esc(line) + '</small></div>' +
-      '<div class="trip-home-actions"><button type="button" class="primary-button trip-home-register" data-trip-register="' + esc(trip.id) + '" data-trip-mode="voice" aria-label="Voice"><span data-icon="mic"></span><span class="qa-label"> Voice</span></button><button type="button" class="trip-home-register trip-home-manual" data-trip-register="' + esc(trip.id) + '" data-trip-mode="manual" aria-label="Manual"><span data-icon="pencil"></span><span class="qa-label"> Manual</span></button><button type="button" class="trip-home-register trip-home-manual" data-trip-register="' + esc(trip.id) + '" data-trip-mode="split" aria-label="Split a bill"><span data-icon="users"></span><span class="qa-label"> Split</span></button></div>';
-    drawIcons(card);
+    window.buddiHomeTrip = { id:trip.id, name:trip.name, label:phase === 'active' ? 'Trip in progress' : 'Next trip', headline, dates:datesText(trip), line };
+    window.renderHome?.();
   }
 
   /* ---------- Expense form ---------- */
@@ -630,17 +635,19 @@
     const name = nameNode.textContent.trim();
     if (!name || name === 'Person') { box.innerHTML = ''; return; }
     box.dataset.person = name;
-    box.innerHTML = '<span class="person-aliases-label">Also called</span>' + aliasesOf(name).map((alias, index) => '<span class="person-alias">' + esc(alias) + '<button type="button" data-alias-remove="' + index + '" aria-label="Remove ' + esc(alias) + '">×</button></span>').join('') +
-      '<input type="text" id="person-alias-input" maxlength="30" placeholder="Add a nickname" aria-label="Add a nickname for ' + esc(name) + '"><button type="button" class="cancel-button" id="person-alias-add">Add</button>';
+    const known = aliasesOf(name);
+    if (box.dataset.open !== name) delete box.dataset.open;
+    box.innerHTML = (known.length ? '<span class="person-aliases-label">Also called</span>' : '') + known.map((alias, index) => '<span class="person-alias">' + esc(alias) + '<button type="button" data-alias-remove="' + index + '" aria-label="Remove ' + esc(alias) + '">×</button></span>').join('') +
+      (box.dataset.open ? '<input type="text" id="person-alias-input" maxlength="30" placeholder="Nickname" aria-label="Add a nickname for ' + esc(name) + '"><button type="button" class="pg-quiet" id="person-alias-add">Save</button>' : '<button type="button" class="pg-quiet" id="person-alias-open">+ Nickname</button>');
   }
   function addAlias() {
     const box = byId('person-aliases'), input = byId('person-alias-input');
     if (!box || !input) return;
     const value = input.value.trim(), name = box.dataset.person;
-    if (!value || aliasKey(value) === aliasKey(name)) { input.value = ''; return; }
+    if (!value || aliasKey(value) === aliasKey(name)) { delete box.dataset.open; renderAliases(); byId('person-alias-open')?.focus(); return; }
     const list = aliasesOf(name);
     if (!list.some(alias => aliasKey(alias) === aliasKey(value))) list.push(value);
-    saveAliases(name, list); renderAliases(); byId('person-alias-input')?.focus();
+    delete box.dataset.open; saveAliases(name, list); renderAliases(); byId('person-alias-open')?.focus();
   }
   function renderTripPeople() {
     const box = byId('trip-people');
@@ -755,6 +762,7 @@
     }
     const aliasRemove = event.target.closest('[data-alias-remove]');
     if (aliasRemove) { const box = byId('person-aliases'), list = aliasesOf(box.dataset.person); list.splice(Number(aliasRemove.dataset.aliasRemove), 1); saveAliases(box.dataset.person, list); renderAliases(); return; }
+    if (event.target.closest('#person-alias-open')) { const box = byId('person-aliases'); box.dataset.open = box.dataset.person; renderAliases(); byId('person-alias-input').focus(); return; }
     if (event.target.closest('#person-alias-add')) { addAlias(); return; }
     const currencyBtn = event.target.closest('[data-trip-currency]');
     if (currencyBtn) { T.curr = currencyBtn.dataset.tripCurrency; setAccount(accountIdFor(T.curr)); sortAccountOptions(T.curr); renderCurrencyToggle(); updateQuickLine(); return; }

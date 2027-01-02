@@ -1,0 +1,63 @@
+/* The phone version. Loaded after pages.css; nothing here changes a computer screen. */
+.mb-scrim,.mb-fold,.mb-filters,.mb-new-group{display:none}
+@media(max-width:820px){
+  html{overscroll-behavior-x:none}
+  /* Side menu */
+  .mb-scrim{display:block;position:fixed;inset:0;z-index:65;background:rgba(22,22,20,.5);opacity:0;pointer-events:none;transition:opacity .25s}
+  .sidebar.open~.mb-scrim,body:has(.sidebar.open) .mb-scrim{opacity:1;pointer-events:auto}
+  .sidebar{z-index:70;width:min(300px,82vw);border-radius:0 24px 24px 0;overscroll-behavior:contain;will-change:transform}
+  .mb-sliding :is(.sidebar,.mb-scrim){transition:none}
+  .mb-sliding{-webkit-user-select:none;user-select:none}
+  .sidebar .nav-item{min-height:48px}
+  /* Folding sections */
+  .mb-head{cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .mb-fold{display:grid;place-items:center;flex:none;order:9;width:44px;height:44px;margin:-4px -10px -4px 0;padding:0;border:0;background:none;color:var(--hm-ink)}
+  .mb-fold svg{width:22px;height:22px;transition:transform .2s}
+  .mb-fold[aria-expanded=true] svg{transform:rotate(180deg)}
+  .mb-shut>*:not(.mb-head){display:none!important}
+  .mb-shut>.mb-head{margin-bottom:0!important}
+  .mb-shut>.mb-head :is(.spending-controls,.person-chart-controls,.db-tabs,.dash-folds){display:none!important}
+  /* One line of heading: title, then its buttons as round icons */
+  .page>.page-heading.hm-bar{flex-wrap:nowrap;gap:4px;min-height:52px}
+  .page>.page-heading.hm-bar>.news-open{order:5}
+  .page>.page-heading.hm-bar>:is(.primary-button,.secondary-button,.account-page-actions,.shared-actions){order:3;flex:none;width:auto;margin:0}
+  .page>.page-heading.hm-bar :is(#dash-create,#add-account-page,#budget-settings,#add-shared-expense,[data-trip-new]){flex:none;gap:0;width:44px;min-width:44px;height:44px;padding:0;border:0;border-radius:50%;font-size:0;justify-content:center}
+  .page>.page-heading.hm-bar :is(#dash-create,#add-account-page,#budget-settings,#add-shared-expense,[data-trip-new]) .bi{width:24px;height:24px}
+  .page>.page-heading.hm-bar :is(#add-shared-expense,[data-trip-new])>span{font-size:22px;line-height:1}
+  #create-account-group{display:none!important}
+  .mb-new-group{display:block;min-height:44px;margin:16px 0 0;padding:0 4px;border:0;background:none;color:var(--hm-ink);font:700 14px/20px var(--font);text-decoration:underline;text-decoration-color:var(--hm-lime);text-decoration-thickness:3px;text-underline-offset:6px}
+  .mb-filters{display:grid;place-items:center;order:4;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--hm-ink)}
+  .mb-filters .bi{width:24px;height:24px}.mb-filters[aria-expanded=true]{background:var(--hm-lime)}
+  #dash-filters:not(.mb-show){display:none}
+  .mb-filters svg{width:24px;height:24px}
+  .page>.page-heading.hm-bar :is(#add-shared-expense,[data-trip-new])>span{font:500 30px/1 var(--font)}
+  /* The fold arrow keeps the corner even when the heading takes two lines */
+  .mb-head:not(.budget-section-head){position:relative;padding-right:40px}
+  .mb-head:not(.budget-section-head)>.mb-fold{position:absolute;top:0;right:0;margin:-8px -12px 0 0}
+  .dash-main>.mb-head>.db-tabs,.person-chart-panel>.mb-head>.person-chart-controls{width:calc(100% + 40px);margin-right:-40px;justify-content:flex-start}
+  #shared-recent>h2.mb-head{min-height:28px}
+  #account-worth .mb-head{padding-right:0;padding-bottom:36px}
+  #account-worth .mb-head>.mb-fold{display:flex;align-items:center;gap:6px;top:auto;bottom:-8px;right:auto;left:0;width:auto;margin:0;color:#fff;font:600 13px/20px var(--font)}
+  #account-worth .mb-fold::before{content:'See what it is made of'}#account-worth .mb-fold[aria-expanded=true]::before{content:'Fold'}
+  #account-worth .mb-fold svg{width:18px;height:18px;color:var(--hm-lime)}
+  #shared-view>.page-heading h1{font-size:25px;white-space:nowrap}
+  #trips-view:has([data-trip-back]) [data-trip-new]{display:none!important}
+  /* A person and a group: back, then name and photo in one line, then two equal buttons */
+  :is(#person-view,#group-view)>.page-heading .group-back{display:flex;align-items:center;min-height:44px;margin:0}
+  :is(#person-view .person-title,#group-view h1,#group-view .group-faces){margin-left:-56px}
+  #person-view .person-title{display:flex;align-items:center;gap:14px;margin-top:4px}
+  #person-view .person-title h1{line-height:34px}
+  #person-view .person-connection{display:flex;flex-wrap:wrap;gap:0 16px}#person-view .person-connection .pg-quiet{font-size:12px;white-space:nowrap}
+  #group-view .group-faces{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;padding:4px 0;scrollbar-width:none}
+  :is(#person-view,#group-view)>.page-heading>.shared-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:1 0 100%;margin:8px 0 0 -56px;width:calc(100% + 56px)}
+  :is(#person-view,#group-view) .shared-actions>:only-child,:is(#person-view,#group-view) .pg-settle.hidden+.primary-button{grid-column:1/-1}
+  :is(#person-view,#group-view) .shared-actions .primary-button,.pg-settle summary{width:100%;box-sizing:border-box}
+  :is(#person-view,#group-view)>.shared-summary-row{gap:14px;padding:18px 20px}
+  #person-view .person-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}#person-view .person-stats small{font-size:11px}#person-view .person-stats b{font-size:12px;line-height:16px}
+  #group-view .pg-sum.is-note>div{display:flex;align-items:baseline;gap:6px}
+  .person-chart-panel>.mb-head{align-items:stretch}.person-chart-panel>.mb-head>.person-chart-controls{width:auto}
+  #person-view .person-title,#group-view h1{margin-top:12px}
+  .insight-list li :is(p,span,small,em){white-space:normal}
+  .dash-own-head.mb-head{padding-right:48px}.dash-own-head.mb-head>.mb-fold{top:50%;right:8px;margin:-22px 0 0}
+}
+@media(max-width:820px){.person-chart-panel>.mb-head>.person-chart-controls{justify-content:flex-start;align-self:flex-start}}

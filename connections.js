@@ -230,7 +230,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const parts = [];
     if (connection?.status === 'accepted') parts.push('<span class="shared-on">Connected</span> Expenses you add with ' + esc(connection.name) + ' reach their Buddi. <button type="button" class="text-link" data-end-connection="' + esc(connection.id) + '">Disconnect</button>');
     else if (connection) parts.push('Invited: ' + esc(connection.email) + ' has not accepted yet.' + copyInvite() + ' <button type="button" class="text-link" data-end-connection="' + esc(connection.id) + '">Cancel</button>');
-    else parts.push('<button type="button" class="secondary-button" id="person-connect">Connect with their Buddi</button>');
+    else parts.push('<button type="button" class="pg-quiet" id="person-connect">Connect with their Buddi</button>');
     if (theirs) parts.push('Expenses they add with you reach your Buddi. <button type="button" class="text-link" data-end-connection="' + esc(theirs.id) + '">Stop</button>');
     box.innerHTML = parts.map(part => '<div>' + part + '</div>').join('');
   }

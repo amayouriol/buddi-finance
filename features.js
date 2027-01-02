@@ -6,14 +6,14 @@
   const txDay = tx => String(tx.date || '').slice(0, 10);
   const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
   const monthTitle = key => new Date(key + '-01T12:00:00').toLocaleDateString('en-US', { month:'long', year:'numeric' });
-  const board = { month: localIso().slice(0, 7), mode: 'list', selectedDay: localIso(), currency: null };
+  const board = { month: localIso().slice(0, 7), selectedDay: localIso(), currency: null };
   let dailyCurrency = null;
 
   /* ---------- Greeting ---------- */
   function renderGreeting() {
     const hour = new Date().getHours();
     const el = document.getElementById('greeting');
-    if (el) el.textContent = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+    if (el) el.textContent = 'Good ' + (hour < 5 || hour >= 21 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening');
   }
 
   /* ---------- Daily budget ---------- */
@@ -84,11 +84,10 @@
     return '<section class="daily-card ' + (over ? 'is-over ' : '') + (compact ? 'compact' : '') + '">' +
       '<div class="daily-main"><div class="daily-top"><span class="daily-label">' + (over ? 'Today you went over by' : 'You can still spend today') + '</span>' + switcher + '</div>' +
       '<strong class="daily-amount">' + amount(Math.abs(info.leftToday)) + '</strong>' +
-      '<p class="daily-explain">' + explain + '</p>' +
-      '<div class="daily-meter" role="progressbar" aria-label="Today\'s amount used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(used) + '"><span style="width:' + used + '%"></span></div>' +
-      '<div class="daily-caption"><span>Spent today: ' + amount(info.spentToday) + '</span><span>' + tomorrow + '</span></div></div>' +
-      '<div class="daily-side">' + row('Your ' + month + ' budget', amount(info.limit)) + row('Spent before today', '−' + amount(info.spentBefore)) + row(before < -0.004 ? 'Over your budget by' : 'Left for ' + days, amount(Math.abs(before)), true) +
-      '<p>Only counts ' + esc(info.categories.join(', ')) + ', the categories with a monthly budget.</p></div>' +
+      '</div><div class="daily-side"><div class="daily-meter" role="progressbar" aria-label="Today\'s amount used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(used) + '"><span style="width:' + used + '%"></span></div>' +
+      '<div class="daily-caption"><span>' + amount(info.spentToday) + ' spent today' + '</span><span>' + (before < -0.004 ? amount(-before) + ' over this month' : amount(before) + ' left for ' + (info.daysLeft === 1 ? 'today' : info.daysLeft + ' days')) + '</span></div>' +
+      '<details class="pg-how"><summary>How is this calculated?</summary><p class="daily-explain">' + explain + '</p>' + row('Your ' + month + ' budget', amount(info.limit)) + row('Spent before today', '−' + amount(info.spentBefore)) + row(before < -0.004 ? 'Over your budget by' : 'Left for ' + days, amount(Math.abs(before)), true) +
+      '<p>Only counts ' + esc(info.categories.join(', ')) + ', the categories with a monthly budget.' + (tomorrow ? ' ' + tomorrow + '.' : '') + '</p></details></div>' +
       '</section>';
   }
 
@@ -129,53 +128,6 @@
     return { income, expense };
   }
 
-  function amountPair(totals, currency, small) {
-    const parts = [];
-    if (totals.income) parts.push('<span class="db-in">+' + money(totals.income, currency) + '</span>');
-    if (totals.expense) parts.push('<span class="db-out">' + (totals.expense < 0 ? '+' : '−') + money(Math.abs(totals.expense), currency) + '</span>');
-    return parts.join(small ? '' : ' ');
-  }
-
-  // The total of a day is one number: what came in minus what was spent.
-  function dayNet(value, currency) {
-    const net = Math.round(value * 100) / 100;
-    return '<small>Net</small><span class="' + (net > 0 ? 'db-up' : net < 0 ? 'db-down' : '') + '">' + (net > 0 ? '+' : net < 0 ? '−' : '') + money(Math.abs(net), currency) + '</span>';
-  }
-
-  // The categories that took the most money on a day, biggest first.
-  function topSpending(rows, income = false) {
-    const map = new Map();
-    for (const tx of rows) { const value = tx.status === 'draft' ? 0 : board.convert.value(tx, income ? (tx.kind === 'income' ? Number(tx.amount) || 0 : 0) : personalSpend(tx)) || 0; if (value) map.set(tx.category || 'Uncategorized', (map.get(tx.category || 'Uncategorized') || 0) + value); }
-    return [...map].filter(([, value]) => value > 0.004).sort((a, b) => b[1] - a[1]).slice(0, income ? 2 : 3);
-  }
-  function cellNet(value, currency) {
-    const net = Math.round(value * 100) / 100;
-    return '<span class="db-net ' + (net > 0 ? 'db-up' : net < 0 ? 'db-down' : '') + '">' + cellAmount(net > 0 ? '+' : net < 0 ? '−' : '', Math.abs(net), currency) + '</span>';
-  }
-  function cellWords(totals, tops, currency) {
-    if (!totals.income && !totals.expense) return '';
-    const net = totals.income - totals.expense;
-    return ', net ' + (net < 0 ? 'minus ' : '') + money(Math.abs(net), currency) + (tops.length ? '. Most spent on ' + tops.map(([name, value]) => name + ' ' + money(value, currency)).join(', ') : '');
-  }
-
-  // Phones get a rounded figure without the currency sign, because the full amount does not fit in a calendar cell.
-  function cellAmount(sign, value, currency) {
-    const short = value < 1000 ? String(Math.round(value) || '<1') : new Intl.NumberFormat('en-US', { notation:'compact', maximumFractionDigits:1 }).format(value);
-    return '<span class="db-full">' + sign + money(value, currency).replace(/\.00$/, '') + '</span><span class="db-short">' + sign + esc(short) + '</span>';
-  }
-
-  // One line that reads as a sum: what came in, minus what was spent, is what was kept.
-  function totalsMarkup(totals, others, currency) {
-    const net = totals.income - totals.expense;
-    const share = totals.income > 0 ? Math.max(0, Math.round(totals.expense / totals.income * 100)) : null;
-    const part = (label, value, tone) => '<div class="' + tone + '"><span>' + label + '</span><strong>' + value + '</strong></div>';
-    const note = [net < 0 ? 'You spent ' + money(Math.abs(net), currency) + ' more than you earned.' : '', share !== null ? (net < 0 ? '' : 'You spent ' + share + '% of what came in.') : totals.expense > 0 ? 'No income recorded in this period.' : '', 'Shared bills count only your share.', board.convert.note(), others ? others + (others === 1 ? ' transfer, repayment or adjustment is not counted.' : ' transfers, repayments or adjustments are not counted.') : ''].filter(Boolean).join(' ');
-    return '<section class="panel money-line" aria-label="Summary of the period"><div class="money-sum">' +
-      part('Income', money(totals.income, currency), 'is-in') + '<i aria-hidden="true">−</i>' + part('Expenses', money(totals.expense, currency), 'is-out') + '<i aria-hidden="true">=</i>' +
-      part('Savings', (net < 0 ? '−' : '') + money(Math.abs(net), currency), net < 0 ? 'is-short' : 'is-kept') + '</div>' +
-      (share !== null ? '<div class="money-bar" aria-hidden="true"><span class="' + (share > 100 ? 'over' : '') + '" style="width:' + Math.min(100, share) + '%"></span></div>' : '') + '<small>' + note + '</small></section>';
-  }
-
   // Kept apart, the board shows one currency. Say what that leaves out, so nothing looks lost.
   function hiddenNotice(root) {
     if (board.together) return;
@@ -186,29 +138,6 @@
     root.insertAdjacentHTML('afterbegin', '<div class="board-hidden" role="note"><span>You are seeing only ' + esc(board.currency) + '. ' + list.map(row => row[1] + ' in ' + esc(row[0])).join(', ') + (count === 1 ? ' is' : ' are') + ' not shown.</span><span>' +
       list.map(row => '<button type="button" class="text-link" data-board-show="' + esc(row[0]) + '">Show ' + esc(row[0]) + '</button>').join('') +
       (balanceRate()?.rate ? '<button type="button" class="text-link" data-board-together>Show all together</button>' : '') + '</span></div>');
-  }
-
-  // The year: one box or one row per month. Picking a month opens it.
-  function renderYearBoard(root) {
-    const year = board.month.slice(0, 4), currency = board.currency, thisMonth = localIso().slice(0, 7);
-    const months = Array.from({ length:12 }, (_, index) => ({ key:year + '-' + String(index + 1).padStart(2, '0'), rows:[] }));
-    const yearRows = state.transactions.filter(tx => inBoard(tx) && txDay(tx).slice(0, 4) === year);
-    for (const tx of yearRows) months[Number(txDay(tx).slice(5, 7)) - 1]?.rows.push(tx);
-    document.getElementById('daily-totals').innerHTML = totalsMarkup(dayTotals(yearRows), yearRows.filter(tx => tx.kind !== 'income' && personalSpend(tx) === 0).length, currency);
-    const signed = value => (value < 0 ? '−' : '') + money(Math.abs(value), currency);
-    const open = (item, style, body) => '<button type="button" class="' + style + (item.key === thisMonth ? ' is-now' : '') + (item.rows.length ? '' : ' is-empty') + '" data-board-month="' + item.key + '" title="Open ' + monthTitle(item.key) + '">' + body + '</button>';
-    if (board.mode === 'calendar') {
-      root.innerHTML = '<div class="year-grid">' + months.map(item => {
-        const t = dayTotals(item.rows);
-        return open(item, 'panel year-box', '<b>' + monthTitle(item.key).split(' ')[0] + '</b>' + (item.rows.length ? '<span>In<em>' + money(t.income, currency) + '</em></span><span>Spent<em>' + money(t.expense, currency) + '</em></span><span class="year-kept">' + (t.income < t.expense ? 'Short' : 'Kept') + '<em>' + signed(t.income - t.expense) + '</em></span>' : '<small>Nothing recorded</small>'));
-      }).join('') + '</div>';
-      return;
-    }
-    const used = months.filter(item => item.rows.length).reverse();
-    root.innerHTML = '<div class="panel year-list">' + (used.length ? '<div class="year-row year-head" aria-hidden="true"><span>Month</span><span>Income</span><span>Expenses</span><span>Savings</span></div>' + used.map(item => {
-      const t = dayTotals(item.rows);
-      return open(item, 'year-row', '<b>' + monthTitle(item.key).split(' ')[0] + '</b><span>' + money(t.income, currency) + '</span><span>' + money(t.expense, currency) + '</span><strong>' + signed(t.income - t.expense) + '</strong>');
-    }).join('') : '<div class="empty-state">No ' + (board.together ? '' : esc(currency) + ' ') + 'transactions in ' + year + '. Use the arrows to move between years.</div>') + '</div>';
   }
 
   function renderDailyBoard() {
@@ -224,57 +153,8 @@
     select.innerHTML = currencies.map(value => '<option value="' + esc(value) + '">' + esc(value) + '</option>').join('');
     select.value = chosen;
     board.unit = state.prefs.boardUnit === 'year' ? 'year' : 'month';
-    board.mode = state.prefs.boardMode === 'calendar' ? 'calendar' : 'list';
-    document.getElementById('daily-month-label').textContent = board.unit === 'year' ? board.month.slice(0, 4) : monthTitle(board.month);
-    document.querySelectorAll('[data-board-unit]').forEach(button => { const active = button.dataset.boardUnit === board.unit; button.classList.toggle('active', active); button.setAttribute('aria-pressed', active); });
-    document.querySelectorAll('[data-daily-mode]').forEach(button => { const active = button.dataset.dailyMode === board.mode; button.classList.toggle('active', active); button.setAttribute('aria-pressed', active); });
-
-    if (board.unit === 'year') { renderYearBoard(root); hiddenNotice(root); return; }
-    const currency = board.currency;
-    const monthRows = state.transactions.filter(tx => inBoard(tx) && txDay(tx).slice(0, 7) === board.month);
-    const byDay = new Map(), expected = new Map(), projected = projectionsFor(board.month).filter(inBoard);
-    for (const tx of monthRows) { const day = txDay(tx); if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push(tx); }
-    for (const item of projected) { if (!expected.has(item.date)) expected.set(item.date, []); expected.get(item.date).push(item); }
-    const totals = dayTotals(monthRows);
-    const others = monthRows.filter(tx => tx.kind !== 'income' && personalSpend(tx) === 0).length;
-    const expectedSum = new Map();
-    for (const item of projected) expectedSum.set(item.currency, (expectedSum.get(item.currency) || 0) + item.amount);
-    document.getElementById('daily-totals').innerHTML = totalsMarkup(totals, others, currency) + (projected.length ? '<p class="proj-note" role="note"><b>' + projected.length + ' expected</b> from what repeats: about ' + [...expectedSum].map(([code, amount]) => money(amount, code)).join(' + ') + '. They are not saved and not counted until you tap Add.</p>' : '');
-
-    const today = localIso();
-    const days = [...new Set([...byDay.keys(), ...expected.keys()])].sort().reverse();
-    const dayBlock = day => {
-      const rows = byDay.get(day) || [], coming = expected.get(day) || [];
-      const date = new Date(day + 'T12:00:00');
-      const t = dayTotals(rows);
-      return '<section class="db-day"><header class="db-day-head"><span class="db-date"><b>' + date.getDate() + '</b><span>' + date.toLocaleDateString('en-US', { weekday:'long' }) + (day === today ? ' · Today' : '') + '<small>' + date.toLocaleDateString('en-US', { month:'short', year:'numeric' }) + '</small></span></span><span class="db-day-totals">' + (t.income || t.expense ? dayNet(t.income - t.expense, currency) : '<span class="db-zero">' + (coming.length ? 'Expected, not saved' : 'No income or spending') + '</span>') + '</span></header>' +
-        (rows.length || coming.length ? '<div class="transaction-list">' + rows.map(tx => rowMarkup(tx, true)).join('') + coming.map(projectedRowMarkup).join('') + '</div>' : '<div class="empty-state">Nothing recorded on this day.</div>') + '</section>';
-    };
-
-    let body;
-    if (board.mode === 'calendar') {
-      const [year, month] = board.month.split('-').map(Number);
-      const first = new Date(year, month - 1, 1);
-      const offset = (first.getDay() + 6) % 7; // Monday first
-      const total = daysInMonth(year, month);
-      if (board.selectedDay.slice(0, 7) !== board.month) board.selectedDay = board.month === today.slice(0, 7) ? today : board.month + '-01';
-      const cells = [];
-      for (let i = 0; i < offset; i++) cells.push('<div class="db-cell db-pad" aria-hidden="true"></div>');
-      for (let d = 1; d <= total; d++) {
-        const key = board.month + '-' + String(d).padStart(2, '0');
-        const t = dayTotals(byDay.get(key) || []);
-        const count = (byDay.get(key) || []).length;
-        const tops = topSpending(byDay.get(key) || []), earned = topSpending(byDay.get(key) || [], true);
-        const biggest = Math.max(0, ...tops.map(item => item[1]), ...earned.map(item => item[1])), bar = (name, value, tone) => '<span class="db-top ' + tone + '">' + icon(categoryIcon(name)) + '<i><b style="width:' + Math.max(8, value / biggest * 100).toFixed(0) + '%"></b></i></span>';
-        cells.push('<button type="button" class="db-cell' + (key === today ? ' is-today' : '') + (t.income || t.expense ? '' : ' is-quiet') + (key === board.selectedDay ? ' is-selected' : '') + (count ? ' has-items' : '') + '" data-daily-day="' + key + '" aria-label="' + esc(new Date(key + 'T12:00:00').toDateString()) + ', ' + count + ' transactions' + esc(cellWords(t, tops, currency)) + '"><span class="db-num">' + d + '</span>' + (t.income || t.expense ? cellNet(t.income - t.expense, currency) : count ? '<span class="db-dot">•</span>' : expected.has(key) ? '<span class="db-dot db-expected" title="Expected payment">◦</span>' : '') +
-          (tops.length || earned.length ? '<span class="db-tops">' + earned.map(([name, value]) => bar(name, value, 'is-earned')).join('') + tops.map(([name, value]) => bar(name, value, 'is-spent')).join('') + '</span>' : '') + '</button>');
-      }
-      body = '<div class="panel db-calendar-panel"><div class="db-weekdays">' + ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(w => '<span>' + w + '</span>').join('') + '</div><div class="db-grid">' + cells.join('') + '</div></div><div class="panel db-list">' + dayBlock(board.selectedDay) + '</div>';
-    } else {
-      body = '<div class="panel db-list">' + (days.length ? days.map(dayBlock).join('') : '<div class="empty-state">No ' + (board.together ? '' : esc(currency) + ' ') + 'transactions in ' + monthTitle(board.month) + '. Use the arrows to move between months.</div>') + '</div>';
-    }
-    root.innerHTML = body;
-    hiddenNotice(root);
+    // tx.js draws it: the calendar of the month with the sheet of the day, or the whole year.
+    if (window.buddiCalendar) { window.buddiCalendar.draw(); hiddenNotice(root); }
   }
 
   function shiftMonth(delta) {
@@ -456,6 +336,20 @@
     };
     el.innerHTML = '<section class="shared-total-card">' + block('You are owed', owed, 'is-owed') + block('You owe', due, 'is-due') + '</section>';
   }
+  // The last things shared with anyone. They open like any other transaction.
+  function renderSharedRecent() {
+    const rows = state.transactions.filter(tx => (tx.kind === 'shared' || tx.kind === 'settlement_received' || tx.kind === 'settlement_paid') && tx.status !== 'draft').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+    document.getElementById('shared-recent').innerHTML = rows.length ? '<h2>Latest shared</h2>' + rows.map(row => rowMarkup(row)).join('') : '';
+  }
+  // The same search narrows the groups.
+  const plainGroups = renderGroups;
+  renderGroups = function () {
+    plainGroups();
+    const query = people.query.trim().toLowerCase(), cards = [...document.querySelectorAll('#group-list .group-card')];
+    if (!query || !cards.length) return;
+    for (const card of cards) card.classList.toggle('hidden', !card.querySelector('.group-card-copy strong').textContent.toLowerCase().includes(query));
+    if (cards.every(card => card.classList.contains('hidden'))) document.getElementById('group-list').innerHTML = '<div class="empty-state">No group matches “' + esc(people.query) + '”.</div>';
+  };
   renderFriends = function () {
     renderSharedTotal();
     const list = document.getElementById('friend-list');
@@ -464,30 +358,27 @@
     const query = people.query.trim().toLowerCase();
     let shown = query ? all.filter(person => person.name.toLowerCase().includes(query)) : people.showAll ? all : pending;
     shown = shown.sort((a, b) => (b.pending - a.pending) || (b.weight - a.weight) || a.name.localeCompare(b.name));
-    const showAllButton = document.getElementById('people-show-all');
-    const settledCount = all.length - pending.length;
-    showAllButton.textContent = people.showAll ? 'Only with a balance' : 'Show everyone' + (settledCount ? ' (' + all.length + ')' : '');
-    showAllButton.setAttribute('aria-pressed', people.showAll);
-    showAllButton.classList.toggle('hidden', !settledCount && !people.showAll);
+    document.getElementById('people-show').value = people.showAll ? 'all' : '';
     document.getElementById('people-caption').textContent = query ? 'Search results across everyone.' : people.showAll ? 'Everyone you have shared with, including settled people.' : pending.length + (pending.length === 1 ? ' person has' : ' people have') + ' a balance with you.';
     list.innerHTML = shown.length ? shown.map(person => {
       const net = personNet(person);
       const lines = net.rows.map(([currency, amount]) => '<span class="' + (amount > 0 ? 'owes-you' : 'you-owe') + '">' + (amount > 0 ? 'owes you ' : 'you owe ') + '<b>' + money(Math.abs(amount), currency) + '</b></span>').join('');
       const head = '<span class="friend-avatar ' + person.color + '">' + esc(person.name.charAt(0).toUpperCase()) + '</span><span class="friend-name"><strong>' + esc(person.name) + '</strong></span><span class="person-totals">' + (lines || '<span class="settled">' + (person.pending ? 'even overall' : 'settled up') + '</span>') + '</span>';
       return '<button type="button" class="person-row person-link' + (person.pending ? '' : ' is-settled') + '" data-open-person="' + esc(person.key) + '">' + head + '<span class="person-chevron" aria-hidden="true">›</span></button>';
-    }).join('') : '<div class="empty-state">' + (query ? 'Nobody matches “' + esc(people.query) + '”.' : all.length ? 'Everyone is settled up. Use “Show everyone” to see them.' : 'People appear here when you share an expense with someone or with a group.') + '</div>';
+    }).join('') : '<div class="empty-state">' + (query ? 'Nobody matches “' + esc(people.query) + '”.' : all.length ? 'Everyone is settled up. Choose “Everyone” above to see them.' : 'People appear here when you share an expense with someone or with a group.') + '</div>';
+    renderSharedRecent();
     renderPerson();
     document.getElementById('shared-count').textContent = new Set(pending.filter(person => [...person.totals.values()].some(amount => amount > 0)).map(person => person.name)).size;
   };
-  document.getElementById('people-search').addEventListener('input', event => { people.query = event.target.value; renderFriends(); });
-  document.getElementById('people-show-all').addEventListener('click', () => { people.showAll = !people.showAll; renderFriends(); });
+  document.getElementById('people-search').addEventListener('input', event => { people.query = event.target.value; renderFriends(); renderGroups(); });
+  document.getElementById('people-show').addEventListener('change', event => { people.showAll = event.target.value === 'all'; renderFriends(); });
 
 
   /* ---------- Charts: spending by period and monthly trend ---------- */
   // Read-only. Each currency is shown on its own, never converted. Archived accounts are not listed,
   // but their past movements still count by date and category.
   const TOGETHER = 'both';
-  const extraColors = ['#3E4654', '#8A94A3', '#B9D41F', '#5B6472', '#C9CFD6', '#2A2F36', '#9AA3AE', '#E6E9ED'];
+  const extraColors = ['#43433F', '#77746C', '#B9D41F', '#5B6472', '#C9CFD6', '#2A2F36', '#9AA3AE', '#E3E3DC'];
   const monthShift = (key, delta) => { const [y, m] = key.split('-').map(Number); const d = new Date(y, m - 1 + delta, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
   const shortMonth = key => new Date(key + '-01T12:00:00').toLocaleDateString('en-US', { month:'short' });
   function spendRange() {
@@ -500,6 +391,8 @@
     return { from:now, to:now, label:'Where it went this month.' };
   }
   function categoryColor(name, index) { return categories.find(item => item.name === name)?.color || extraColors[index % extraColors.length]; }
+  // Home shows categories from the biggest to the smallest, in greens.
+  const spendRamp = ['#CEF62E', '#1E6B45', '#6CCB93', '#CDE8D3', '#8FA82A', '#3F9C6B', '#B9C7BD'];
   const donutView = { rows:[], total:0, currency:'USD', active:null };
   renderLegend = function () {
     const currencySelect = document.getElementById('spend-currency');
@@ -530,7 +423,7 @@
     donutView.rows = rows.map(([name, amount], index) => {
       const share = amount / total, from = stop;
       stop += share;
-      return { name, amount, share, from, color:name === 'Other' ? '#D5DAE0' : categoryColor(name, index), icon:name === 'Other' ? 'tag' : categoryIcon(name) };
+      return { name, amount, share, from, color:name === 'Other' ? '#D2CFC6' : spendRamp[index], icon:name === 'Other' ? 'tag' : categoryIcon(name) };
     });
     Object.assign(donutView, { total, currency, active:null });
     document.getElementById('spend-note').textContent = convert.note();
@@ -539,7 +432,7 @@
     document.getElementById('spend-arcs').innerHTML = donutView.rows.length ? donutView.rows.map((row, index) => {
       const length = Math.max(1, row.share * around - gap);
       return '<circle class="donut-arc" data-spend-part="' + index + '" cx="100" cy="100" r="' + radius + '" stroke="' + row.color + '" stroke-dasharray="' + length + ' ' + (around - length) + '" transform="rotate(' + (row.from * 360 - 90) + ' 100 100)"/>';
-    }).join('') : '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="#EDEFF2" stroke-width="30"/>';
+    }).join('') : '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="#EEEEE9" stroke-width="30"/>';
     document.getElementById('category-legend').innerHTML = donutView.rows.length ? donutView.rows.map((row, index) => '<button type="button" class="legend-row" data-spend-part="' + index + '" aria-label="' + esc(row.name + ', ' + money(row.amount, currency) + ', ' + Math.round(row.share * 100) + '%') + '"><span class="legend-dot" style="background:' + row.color + '"></span>' + icon(row.icon) + '<span class="legend-name">' + esc(row.name) + '</span><strong>' + Math.round(row.share * 100) + '%</strong></button>').join('') : '<div class="empty-state">No ' + esc(together ? '' : currency + ' ') + 'spending in this period.</div>';
     showSpendPart(null);
   };
@@ -861,12 +754,19 @@
     const items = buildInsights(current);
     const icons = { alert:'triangle-alert', warn:'trending-up', bad:'trending-up', good:'trending-down', info:'info' };
     const labels = { alert:'Alert', warn:'Watch', bad:'Worse', good:'Good', info:'Note' };
-    document.getElementById('insights-caption').textContent = 'This month in ' + current + ', compared with last month.';
+    document.getElementById('insights-caption').textContent = 'This month, against last month';
     const markup = rows => rows.length ? rows.map(item => '<li><button type="button" class="insight ' + item.tone + '" data-insight data-cat="' + esc(item.cat || '') + '" data-measure="' + (item.measure || '') + '"><span class="insight-icon" role="img" aria-label="' + labels[item.tone] + '">' + icon(icons[item.tone]) + '</span><span class="insight-copy"><b>' + esc(item.title) + '</b><small>' + esc(item.text) + '</small></span><span aria-hidden="true" class="insight-go">→</span></button></li>').join('') : '<li class="empty-state">Nothing to flag in ' + esc(current) + ' yet. Insights appear once there is spending to compare or a budget to watch.</li>';
     list.innerHTML = markup(items);
     document.getElementById('home-insights-caption').textContent = document.getElementById('insights-caption').textContent;
-    document.getElementById('home-insight-list').innerHTML = markup(items.slice(0, 3)); // one row; the Dashboard has them all
+    document.getElementById('home-insight-list').innerHTML = markup(items.slice(0, 3));
+    document.getElementById('home-insights-title').closest('.insights-panel').classList.toggle('hidden', !items.length);
+    document.getElementById('insights-panel').classList.toggle('hidden', !items.length); // one row; the Dashboard has them all
   }
+  // The insights are a row that slides; the arrows move it and rest at each end.
+  const insightRow = document.getElementById('insight-list'), insightArrows = [...document.querySelectorAll('[data-insight-slide]')];
+  const restArrows = () => insightArrows.forEach(button => { const end = Number(button.dataset.insightSlide) < 0 ? insightRow.scrollLeft < 4 : insightRow.scrollLeft + insightRow.clientWidth > insightRow.scrollWidth - 4; button.disabled = end; button.parentElement.classList.toggle('is-still', insightRow.scrollWidth <= insightRow.clientWidth + 4); });
+  insightArrows.forEach(button => button.addEventListener('click', () => insightRow.scrollBy({ left:Number(button.dataset.insightSlide) * insightRow.clientWidth * .8, behavior:'smooth' })));
+  insightRow.addEventListener('scroll', restArrows, { passive:true }); new ResizeObserver(restArrows).observe(insightRow); new MutationObserver(restArrows).observe(insightRow, { childList:true });
   document.getElementById('insight-currency').addEventListener('change', event => { savePreferences({ insightCurrency:event.target.value }); renderInsights(); });
   for (const id of ['insight-list', 'home-insight-list']) document.getElementById(id).addEventListener('click', event => {
     const button = event.target.closest('[data-insight]');
@@ -936,7 +836,7 @@
     // Home shows the three that cost the most. Everything else opens in the window.
     const worth = item => convert ? convert(item.amount, item.currency) || 0 : item.amount, top = [...active].sort((a, b) => worth(b) - worth(a)).slice(0, 5);
     document.getElementById('subscriptions-top').innerHTML = top.length ? top.map(item => '<li>' + iconTile(item.tx, 'transaction-icon') + '<span>' + esc(item.title) + '</span><b>' + money(item.amount, item.currency) + '</b></li>').join('') : '<li class="sub-none">Nothing paid lately.</li>';
-    document.getElementById('subscriptions-top').insertAdjacentHTML('beforeend', active.length > top.length ? '<li class="sub-rest">+ ' + (active.length - top.length) + ' more · tap → to see them</li>' : '');
+    document.getElementById('subscriptions-top').insertAdjacentHTML('beforeend', active.length > top.length ? '<li class="sub-rest">+ ' + (active.length - top.length) + ' more</li>' : '');
     document.getElementById('subscriptions-more').classList.toggle('hidden', !live.length && !ended.length);
     document.getElementById('subscriptions-list').innerHTML = (live.length ? '<ul class="sub-list">' + live.map(line).join('') + '</ul>' : '') +
       (ended.length && endedOpen ? '<h3 class="sub-ended">No longer paid</h3><ul class="sub-list">' + ended.map(line).join('') + '</ul>' : '') +
@@ -1580,10 +1480,10 @@
     return state.transactions.map(tx => ({ tx, effect:personEffect(tx, person.memberIds) })).filter(row => row.effect !== null)
       .sort((a, b) => b.tx.date.localeCompare(a.tx.date));
   }
-  function movementMarkup({ tx, effect }, name) {
+  function movementMarkup({ tx, effect }, name, inGroup) {
     const who = esc(name);
     const group = groupFor(tx.groupId);
-    const where = group && !group.is_direct ? ' · ' + esc(group.name) : '';
+    const where = group && !group.is_direct && !inGroup ? ' · ' + esc(group.name) : '';
     const amount = money(Math.abs(effect), tx.currency);
     const day = new Date(tx.date + 'T12:00:00');
     const date = '<time class="movement-date" datetime="' + esc(tx.date) + '"><small>' + day.toLocaleDateString('en-US', { month:'short' }) + '</small><b>' + day.getDate() + '</b></time>';
@@ -1592,12 +1492,24 @@
     const editButton = body => editable ? '<button type="button" class="row-title" data-edit-transaction="' + esc(tx.id) + '" title="Edit ' + esc(tx.title) + '">' + body + '</button>' : body;
     if (!['shared', 'shared_receivable'].includes(tx.kind)) {
       const text = tx.kind === 'settlement_received' ? who + ' paid you ' : tx.kind === 'settlement_paid' ? 'You paid ' + who + ' ' : tx.note ? esc(tx.title) + ': ' + (effect < 0 ? 'you owe ' : who + ' owes you ') : 'Balance adjustment ' + (effect < 0 ? '−' : '+');
-      return '<div class="movement-slim"' + swipe + '><time datetime="' + esc(tx.date) + '">' + day.toLocaleDateString('en-US', { month:'short', day:'numeric' }) + '</time><span title="' + esc(tx.title) + '">' + (isPayment(tx) ? iconTile(tx, 'flow-icon') : '') + editButton(text + '<b>' + amount + '</b>') + where + (tx.kind === 'shared_balance_adjustment' && tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '') + '</span>' + actions + '</div>';
+      return '<div class="movement-slim' + (isPayment(tx) ? ' is-payment' : '') + '"' + swipe + '><time datetime="' + esc(tx.date) + '">' + day.toLocaleDateString('en-US', { month:'short', day:'numeric' }) + '</time><span title="' + esc(tx.title) + '">' + (isPayment(tx) ? iconTile(tx, 'flow-icon') : '') + editButton(text + '<b>' + amount + '</b>') + where + (tx.kind === 'shared_balance_adjustment' && tx.note ? '<span class="row-note">' + esc(tx.note) + '</span>' : '') + '</span>' + actions + '</div>';
     }
     const theyPaid = tx.kind === 'shared' && tx.payerMemberId;
     const detail = tx.kind === 'shared_receivable' ? 'You lent ' + money(tx.amount, tx.currency) : (theyPaid ? who + ' paid ' : 'You paid ') + money(tx.amount, tx.currency);
     return '<div class="movement-row"' + swipe + '>' + date + iconTile(tx, 'movement-icon') + '<span class="movement-copy"><strong>' + editButton(esc(tx.title)) + '</strong><small>' + detail + where + (tx.category ? ' · ' + esc(tx.category) : '') + '</small></span><span class="movement-amount ' + (theyPaid ? 'is-due' : 'is-owed') + '"><small>' + (theyPaid ? 'you owe' : 'owes you') + '</small><strong>' + amount + '</strong></span>' + actions + '</div>';
   }
+  // app.js draws a group's payments with the same slim line, and needs the last day everyone was even.
+  window.paymentRow = tx => { const member = isPayment(tx) && memberFor(tx.counterpartyMemberId); return member ? movementMarkup({ tx, effect:personEffect(tx, new Set([member.id])) }, member.display_name, true) : ''; };
+  window.groupSettledOn = (group, currency) => {
+    const rows = state.transactions.filter(tx => tx.groupId === group.id && tx.currency === currency && tx.status !== 'draft').sort((a, b) => a.date.localeCompare(b.date));
+    const open = new Map(group.members.map(member => [member.id, 0]));
+    let settledOn = '';
+    rows.forEach((tx, i) => {
+      for (const [id, balance] of open) open.set(id, balance + (personEffect(tx, new Set([id])) || 0));
+      if (rows[i + 1]?.date !== tx.date && [...open.values()].every(balance => Math.abs(balance) < 0.005)) settledOn = tx.date;
+    });
+    return settledOn;
+  };
   const isPayment = tx => tx.kind === 'settlement_received' || tx.kind === 'settlement_paid';
   function renderPersonActivity(person, history) {
     const select = document.getElementById('person-filter');
@@ -1607,22 +1519,30 @@
     select.innerHTML = options.map(([value, label]) => '<option value="' + esc(value) + '">' + esc(label) + '</option>').join('');
     select.value = personPage.filter;
     const matches = history.filter(({ tx }) => !personPage.filter || (personPage.filter === '#payments' ? isPayment(tx) : personPage.filter === '#none' ? !tx.category && !isPayment(tx) : tx.category === personPage.filter));
-    const range = personPage.range;
-    const pool = range ? matches.filter(row => row.tx.currency === personPage.currency && dayNumber(row.tx.date) >= range.from && dayNumber(row.tx.date) < range.to) : matches;
-    const since = dayNumber(localIso()) - 7;
-    const week = pool.filter(row => dayNumber(row.tx.date) > since).length;
-    const count = Math.min(pool.length, (range ? 20 : week || 5) + personPage.extra);
+    // The list follows the chart: its currency, the dates on screen and, after a tap, one bar.
+    const range = personPage.bar || (chart.domain ? { from:Math.floor(personPage.view.from), to:Math.ceil(personPage.view.to) } : null);
+    let pool = range ? matches.filter(row => row.tx.currency === personPage.currency && dayNumber(row.tx.date) >= range.from && dayNumber(row.tx.date) < range.to) : matches;
+    // Like Splitwise: records up to the last time you were even stay folded, unless you go to those dates yourself.
+    const settledOn = range && !personPage.bar && personPage.preset ? chart.settledOn : '';
+    const old = settledOn ? pool.filter(row => row.tx.date <= settledOn).length : 0;
+    if (old && !personPage.settled) pool = pool.filter(row => row.tx.date > settledOn);
+    const fold = document.getElementById('person-settled');
+    fold.classList.toggle('hidden', !old);
+    fold.textContent = (personPage.settled ? 'Hide ' : 'Show ') + old + ' settled';
+    const count = Math.min(pool.length, 20 + personPage.extra);
     const shown = pool.slice(0, count);
     const caption = document.getElementById('person-activity-caption');
-    caption.textContent = range ? rangeTitle(range) + ' · ' + personPage.currency + ' · ' + pool.length + (pool.length === 1 ? ' record' : ' records')
-      : !pool.length ? 'Nothing recorded yet.' : personPage.extra ? 'Latest ' + count + ' of ' + pool.length + '.' : week ? 'Last 7 days.' : 'Nothing in the last 7 days. These are the latest records.';
-    document.getElementById('person-range-clear').classList.toggle('hidden', !range);
+    caption.textContent = range ? shortRange(range) + ' · ' + personPage.currency + ' · ' + pool.length + (pool.length === 1 ? ' record' : ' records')
+      : 'Nothing recorded yet.';
+    const clear = document.getElementById('person-range-clear');
+    clear.classList.toggle('hidden', !personPage.bar && Boolean(personPage.preset));
+    clear.textContent = personPage.bar ? 'Show whole period ×' : 'Back to 1 year ×';
     let last = '';
     document.getElementById('person-activity').innerHTML = shown.map(row => {
       const title = row.tx.date.slice(0, 4), head = title === last || (!last && title === localIso().slice(0, 4)) ? '' : '<h3 class="movement-day">' + esc(title) + '</h3>';
       last = title;
       return head + movementMarkup(row, person.name);
-    }).join('') || '<div class="empty-state">' + (history.length ? 'No records here. Try another period or category.' : 'Split an expense with ' + esc(person.name) + ' and it will appear here.') + '</div>';
+    }).join('') || '<div class="empty-state">' + (old ? 'All settled up since ' + utcText(dayNumber(settledOn), { month:'short', day:'numeric', year:'numeric' }) + '.' : history.length ? 'No records here. Try another period or category.' : 'Split an expense with ' + esc(person.name) + ' and it will appear here.') + '</div>';
     const more = document.getElementById('person-more');
     more.classList.toggle('hidden', count >= pool.length);
     more.textContent = 'Show more (' + (pool.length - count) + ')';
@@ -1632,6 +1552,12 @@
   const dayNumber = date => Math.round(Date.parse(date + 'T00:00:00Z') / 864e5);
   const dayDate = day => new Date(day * 864e5);
   const utcText = (day, options) => dayDate(day).toLocaleDateString('en-US', Object.assign({ timeZone:'UTC' }, options));
+  // Whole months read as "Jan 2026 – Dec 2026"; anything else keeps its days.
+  const shortRange = range => {
+    if (dayDate(range.from).getUTCDate() !== 1 || dayDate(range.to).getUTCDate() !== 1) return rangeTitle(range);
+    const month = { month:'short', year:'numeric' }, from = utcText(range.from, month), to = utcText(range.to - 1, month);
+    return from === to ? from : from + ' – ' + to;
+  };
   const rangeTitle = range => { const options = { month:'short', day:'numeric', year:'numeric' }; const from = utcText(range.from, options), to = utcText(range.to - 1, options); return from === to ? from : from + ' – ' + to; };
   const chart = { domain:null, buckets:[], width:760, left:0, frame:0 };
   function bucketUnit(days) { return days <= 31 ? 'day' : days <= 190 ? 'week' : days <= 1500 ? 'month' : 'quarter'; }
@@ -1678,6 +1604,7 @@
       if (!running && rows[i + 1]?.tx.date !== row.tx.date) settledOn = row.tx.date;
       return { day:dayNumber(row.tx.date), balance:running };
     });
+    chart.settledOn = settledOn;
     const latest = Math.max(points[points.length - 1].day, dayNumber(localIso()));
     chart.domain = { first:bucketStart(points[0].day, 'month'), last:bucketNext(bucketStart(latest, 'month'), 'month') };
     const view = personPage.view = personPage.view ? clampView(personPage.view.from, personPage.view.to) : presetView(personPage.preset);
@@ -1690,7 +1617,7 @@
       while (index < points.length && points[index].day < next) { balance = points[index].balance; if (points[index].day >= start) records++; index++; }
       chart.buckets.push({ start, next, balance, records });
     }
-    const W = chart.width = Math.max(280, root.clientWidth || 760), H = Math.max(236, root.clientHeight);
+    const W = chart.width = Math.max(280, root.clientWidth || 760), H = Math.max(130, root.clientHeight);
     const values = chart.buckets.map(item => item.balance), high = Math.max(0, ...values), low = Math.min(0, ...values);
     const top = high ? 24 : 12, bottom = H - (low ? 42 : 24), scale = (bottom - top) / (high - low || 1);
     const x = day => (day - view.from) / (view.to - view.from) * W, y = value => top + (high - value) * scale, zero = y(0);
@@ -1717,7 +1644,7 @@
     root.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Balance with ' + esc(person.name) + ' in ' + esc(currency) + ', ' + esc(rangeTitle({ from:Math.floor(view.from), to:Math.ceil(view.to) })) + '">' + bars + '<line x1="0" x2="' + W + '" y1="' + zero + '" y2="' + zero + '" class="trend-axis" pointer-events="none"/></svg>';
     document.getElementById('person-legend').innerHTML = '<span><i class="key-owed"></i>' + esc(person.name) + ' owed you</span><span><i class="key-due"></i>You owed ' + esc(person.name) + '</span><span><i class="key-settled"></i>Settled up</span>';
     document.getElementById('person-chart-caption').textContent = 'Balance at the end of each ' + unit + (person.memberIds.size > 1 ? ', all groups together' : '') + '.';
-    document.querySelectorAll('[data-person-preset]').forEach(button => { const active = button.dataset.personPreset === personPage.preset; button.classList.toggle('active', active); button.setAttribute('aria-pressed', active); });
+    document.getElementById('person-period').value = personPage.preset;
     const counts = new Map();
     for (const row of rows) if (row.tx.kind === 'shared' && row.tx.category) counts.set(row.tx.category, (counts.get(row.tx.category) || 0) + 1);
     const most = [...counts].sort((a, b) => b[1] - a[1])[0];
@@ -1751,18 +1678,21 @@
     avatar.textContent = person.name.charAt(0).toUpperCase();
     document.getElementById('person-subtitle').textContent = history.length + (history.length === 1 ? ' record' : ' records') + ' with you';
     const net = personNet(person);
-    const total = person.entries.length > 1 ? '<div class="person-balance person-balance-total"><span>In total</span>' + (net.rows.length ? net.rows.map(([currency, amount]) => '<strong class="' + (amount > 0 ? 'is-owed' : 'is-due') + '">' + (amount > 0 ? 'Owes you ' : 'You owe ') + money(Math.abs(amount), currency) + '</strong>').join('') : '<strong>Even overall</strong>') + '</div>' : '';
-    document.getElementById('person-balances').innerHTML = person.entries.length ? total + person.entries.map(entry => {
+    const side = (label, rows, tone) => rows.length ? '<div class="pg-sum ' + tone + '"><span>' + label + '</span><div>' + rows.map(([currency, amount]) => '<strong>' + money(Math.abs(amount), currency) + '</strong>').join('') + '</div></div>' : '';
+    document.getElementById('person-total').innerHTML = side(esc(person.name) + ' owes you', net.rows.filter(row => row[1] > 0), 'is-owed') + side('You owe ' + esc(person.name), net.rows.filter(row => row[1] < 0), 'is-due') ||
+      '<div class="pg-sum"><span>With ' + esc(person.name) + '</span><div><strong>' + (person.entries.length ? 'Even overall' : 'Settled up') + '</strong></div></div>';
+    document.getElementById('person-balances').closest('details').classList.toggle('hidden', !person.entries.length);
+    document.getElementById('person-balances').innerHTML = person.entries.length ? person.entries.map(entry => {
       const balance = Number(entry.balance || 0), group = groupFor(entry.groupId);
       const hasAccount = state.accounts.some(account => account.currency === entry.currency);
-      return '<div class="person-balance"><span class="person-balance-where"><b>' + esc(group && !group.is_direct ? group.name : 'Individual') + '</b>' + (group && !group.is_direct ? 'Group · ' : '') + (balance > 0 ? 'owes you' : 'you owe') + '</span><strong class="' + (balance > 0 ? 'is-owed' : 'is-due') + '">' + money(Math.abs(balance), entry.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(entry.memberId) + '" data-settle-currency="' + esc(entry.currency) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(entry.currency) + ' account to record this payment"') + '>Record payment</button></div>';
-    }).join('') : '<div class="person-balance"><span>Balance</span><strong>Settled up</strong></div>';
+      return '<div class="person-balance"><span class="person-balance-where"><b>' + esc(group && !group.is_direct ? group.name : 'Individual') + '</b>' + (group && !group.is_direct ? 'Group · ' : '') + (balance > 0 ? 'owes you' : 'you owe') + '</span><strong class="' + (balance > 0 ? 'is-owed' : 'is-due') + '">' + money(Math.abs(balance), entry.currency) + '</strong><button class="settle-button" type="button" data-settle-member="' + esc(entry.memberId) + '" data-settle-currency="' + esc(entry.currency) + '" ' + (hasAccount ? '' : 'disabled title="Add a ' + esc(entry.currency) + ' account to record this payment"') + '>Settle up</button></div>';
+    }).join('') : '<p class="pg-none">Nothing to settle.</p>';
     renderPersonChart(person, history);
     renderPersonActivity(person, history);
   }
   window.openPerson = openPerson; // connections.js opens a person from a notification
   function openPerson(key) {
-    Object.assign(personPage, { key, currency:'', view:null, preset:'365', filter:'' });
+    Object.assign(personPage, { key, settled:false, currency:'', view:null, preset:'365', filter:'' });
     clearRange();
     setView('person');
     renderPerson();
@@ -1855,12 +1785,25 @@
     if (edit) openTransactionEdit(edit.dataset.editTransaction);
   });
   document.getElementById('person-more').addEventListener('click', () => { personPage.extra += 20; renderPerson(); });
-  document.getElementById('person-range-clear').addEventListener('click', () => { clearRange(); renderPerson(); });
+  document.getElementById('person-settled').addEventListener('click', () => { personPage.settled = !personPage.settled; personPage.extra = 0; renderPerson(); });
+  // Settle up: one open balance goes straight to the payment, several open a short list.
+  document.querySelectorAll('.pg-settle').forEach(menu => {
+    menu.querySelector('summary').addEventListener('click', event => {
+      const choices = menu.querySelectorAll('[data-settle-member]');
+      if (menu.open || choices.length !== 1 || choices[0].disabled || menu.querySelector('[data-remove-member]')) return;
+      event.preventDefault();
+      choices[0].click();
+    });
+    menu.addEventListener('click', event => { if (event.target.closest('[data-settle-member]')) menu.open = false; });
+  });
+  document.addEventListener('click', event => document.querySelectorAll('.pg-settle[open]').forEach(menu => { if (!menu.contains(event.target)) menu.open = false; }));
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') document.querySelectorAll('.pg-settle[open]').forEach(menu => { menu.open = false; menu.querySelector('summary').focus(); }); });
+  document.getElementById('person-range-clear').addEventListener('click', () => { if (!personPage.bar) Object.assign(personPage, { preset:'365', view:null }); clearRange(); renderPerson(); });
   document.getElementById('person-filter').addEventListener('change', event => { personPage.filter = event.target.value; personPage.extra = 0; renderPerson(); });
   document.getElementById('person-currency').addEventListener('change', event => { Object.assign(personPage, { currency:event.target.value, view:null, preset:'365' }); clearRange(); renderPerson(); });
+  document.getElementById('person-period').addEventListener('change', event => { personPage.preset = event.target.value; personPage.view = presetView(personPage.preset); clearRange(); renderPerson(); });
   document.getElementById('person-zoom').addEventListener('click', event => {
-    const preset = event.target.closest('[data-person-preset]'), zoom = event.target.closest('[data-person-zoom]');
-    if (preset) { personPage.preset = preset.dataset.personPreset; personPage.view = presetView(personPage.preset); clearRange(); renderPerson(); }
+    const zoom = event.target.closest('[data-person-zoom]');
     if (zoom) zoomView(zoom.dataset.personZoom === 'in' ? 0.5 : 2);
   });
   const personChart = document.getElementById('person-chart');
@@ -2214,18 +2157,12 @@
   document.getElementById('daily-next').addEventListener('click', () => shiftMonth(1));
   document.getElementById('daily-today').addEventListener('click', () => { board.month = localIso().slice(0, 7); board.selectedDay = localIso(); renderDailyBoard(); });
   document.getElementById('daily-currency').addEventListener('change', event => { savePreferences({ boardCurrency:event.target.value }); renderDailyBoard(); });
-  document.querySelectorAll('[data-daily-mode]').forEach(button => button.addEventListener('click', () => { savePreferences({ boardMode:button.dataset.dailyMode }); renderDailyBoard(); }));
-  document.querySelectorAll('[data-board-unit]').forEach(button => button.addEventListener('click', () => { savePreferences({ boardUnit:button.dataset.boardUnit }); renderDailyBoard(); }));
   document.getElementById('daily-board').addEventListener('click', event => {
     const show = event.target.closest('[data-board-show]');
     if (show) { savePreferences({ boardCurrency:show.dataset.boardShow }); renderDailyBoard(); return; }
     if (event.target.closest('[data-board-together]')) { savePreferences({ multi:'convert', spendCurrency:null, trendCurrency:null, boardCurrency:null }); renderAll(); return; }
-    const month = event.target.closest('[data-board-month]');
-    if (month) { board.month = month.dataset.boardMonth; savePreferences({ boardUnit:'month' }); renderDailyBoard(); }
   });
   document.getElementById('daily-board').addEventListener('click', event => {
-    const day = event.target.closest('[data-daily-day]');
-    if (day) { board.selectedDay = day.dataset.dailyDay; renderDailyBoard(); return; }
     const receipt = event.target.closest('[data-receipt-path]');
     if (receipt) openPrivateReceipt(receipt.dataset.receiptPath);
     const edit = event.target.closest('[data-edit-transaction]');
@@ -2233,7 +2170,7 @@
   });
 
   // What dashboard.js needs from here, so both pages always add up and convert in the same way.
-  window.buddiTools = { TOGETHER, localIso, monthShift, monthsBetween, shortMonth, monthTitle, fullDate, converter, balanceRate, exchangeRecords, exchangesToCheck:() => exchangeRecords('ask').length + exchangeSuggestions().length, likelyRate, subscriptionName, knownSubscriptions, plain, hasWord, askedPeriod, categoryWords, spokenThings, fillerWords, intentWords, readWithAi };
+  window.buddiTools = { board, txDay, inBoard, dayTotals, projectedRowMarkup, renderDailyBoard, dailyBudgetFor, budgetCurrencies, projectionsFor, shownDailyCurrency:() => dailyCurrency, TOGETHER, localIso, monthShift, monthsBetween, shortMonth, monthTitle, fullDate, converter, balanceRate, exchangeRecords, exchangesToCheck:() => exchangeRecords('ask').length + exchangeSuggestions().length, likelyRate, subscriptionName, knownSubscriptions, plain, hasWord, askedPeriod, categoryWords, spokenThings, fillerWords, intentWords, readWithAi };
 
   renderGreeting();
   if (state.user && state.accounts.length) { syncCategoryOptions(); renderDailyBudget(); renderDailyBoard(); renderFriends(); renderLegend(); renderExchange(); renderInsights(); renderSubscriptions(); }

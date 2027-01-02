@@ -278,6 +278,10 @@ const typeRules = { name:new Map(), category:new Map() }; // types the person fi
 const learnedTypes = new Map(); // what the AI answered, by plain text: { type, category }
 let typeCache = new Map();
 
+Object.assign(ICON_SHAPES, HAND_SHAPES);
+// Shapes without a hand-drawn twin get a light wobble, so the whole set reads as drawn by hand.
+for (const name of Object.keys(ICON_SHAPES)) if (!HAND_SHAPES[name]) ICON_SHAPES[name] = '<g filter="url(#bi-rough)">' + ICON_SHAPES[name] + '</g>';
+
 function icon(name, className = '') {
   return '<svg class="bi' + (className ? ' ' + className : '') + '" aria-hidden="true" focusable="false"><use href="#bi-' + (ICON_SHAPES[name] ? name : 'tag') + '"></use></svg>';
 }
@@ -512,7 +516,7 @@ function refreshIcons() {
 function drawIcons(root = document) {
   root.querySelectorAll('[data-icon]').forEach(node => { node.innerHTML = icon(node.dataset.icon); });
 }
-document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true">' +
+document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="bi-rough" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.3"/></filter></defs>' +
   Object.entries(ICON_SHAPES).map(([name, shape]) => '<symbol id="bi-' + name + '" viewBox="0 0 24 24">' + shape + '</symbol>').join('') + '</svg>');
 drawIcons();
 

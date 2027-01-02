@@ -323,7 +323,7 @@
     cellStore.clear();
     const { yearly, keys, sections, net, running } = flowData(rows, range);
     if (!sections.length) return empty('No money moved in this period.');
-    const folded = foldedNow(), none = '<td class="is-none">–</td>', green = '47,125,91', red = '226,125,107', tintOf = (section, group) => section.id === 'in' || group === 'earned' ? green : section.id === 'out' || group === 'paid' ? red : '';
+    const folded = foldedNow(), none = '<td class="is-none">–</td>', green = '108,203,147', red = '255,107,44', tintOf = (section, group) => section.id === 'in' || group === 'earned' ? green : section.id === 'out' || group === 'paid' ? red : '';
     const cells = (item, section, kind, max) => keys.map(key => {
       const value = item.cells.get(key) || 0;
       if (Math.abs(value) < 0.005) return none;
@@ -406,17 +406,17 @@
     const scrolls = history && slot * history.length > room;
     root.innerHTML = (missing ? '<p class="stat-note"><b>' + esc(missing) + '</b></p>' : '') +
       '<div class="dash-tiles">' + tiles(all, range, current) + '</div>' +
-      '<div class="dash-two"><section class="panel dash-main"><div class="panel-heading"><div><h2>' + (dash.measure === 'both' ? 'Income and spending' : names[dash.measure]) + ' by ' + unit + '</h2><p>' + about + '.</p></div><div class="db-tabs" role="group" aria-label="What to show">' + Object.entries(names).map(([key, label]) => '<button type="button" data-measure="' + key + '" data-focus="measure' + key + '" class="' + (dash.measure === key ? 'active' : '') + '" aria-pressed="' + (dash.measure === key) + '">' + label + '</button>').join('') + '</div></div>' +
+      '<div class="dash-two"><section class="panel dash-main"><div class="panel-heading"><div><h2>' + (dash.measure === 'both' ? 'Income and spending' : names[dash.measure]) + '</h2><p>' + about + '.</p></div><div class="db-tabs" role="group" aria-label="What to show">' + Object.entries(names).map(([key, label]) => '<button type="button" data-measure="' + key + '" data-focus="measure' + key + '" class="' + (dash.measure === key ? 'active' : '') + '" aria-pressed="' + (dash.measure === key) + '">' + label + '</button>').join('') + '</div></div>' +
         (dash.measure === 'both' ? '<div class="trend-legend"><span><i class="dot-income"></i>Income</span><span><i class="dot-spend"></i>Your spending</span></div>' : dash.measure === 'saved' ? '<div class="trend-legend"><span><i class="dot-saved"></i>Saved</span><span><i class="dot-over"></i>Spent more than came in</span></div>' : '') +
         (history ? '<div class="dash-slide">' + (scrolls ? '<button type="button" class="db-arrow" data-slide="-12" data-focus="slide-" aria-label="A year earlier">‹</button><button type="button" class="db-arrow" data-slide="12" data-focus="slide+" aria-label="A year later">›</button><small>Scroll to see other years</small>' : '') + (dash.measure === 'both' ? '' : '<button type="button" class="dash-ago" data-ago data-focus="ago" aria-pressed="' + dash.ago + '">Compare with a year before</button>') + '</div>' +
           (dash.ago && dash.measure !== 'both' ? '<div class="trend-legend"><span><i class="trend-ago"></i>The same month a year before</span><span><i class="' + (dash.measure === 'income' ? 'trend-income' : dash.measure === 'saved' ? 'trend-saved' : 'trend-spend') + '"></i>Each month</span></div>' : '') +
           '<div class="dash-scroll-box">' + (twin ? '<div class="dash-axis"></div>' : '') + '<div class="dash-scroll" tabindex="0" role="region" aria-label="' + names[dash.measure] + ' by month, every month"></div></div>'
           : columns(months.rows, { W:half, H, current, attr:'year', average, name:names[dash.measure] + ' by year' })) + '</section>' +
-      '<section class="panel dash-side"><div class="panel-heading"><div><h2>Categories</h2><p>Press one or more to filter by them.</p></div></div>' + (cats.length ? ranking(cats, { current, attr:'cat', chosen:dash.cats, limit:7, all:dash.allCats, whole:sum(cats, item => Math.max(0, item.total)), more:'cats' }) : empty('No ' + word + ' in this period.')) + '</section></div>' +
-      '<section class="panel dash-inside"><div class="panel-heading"><div><h2>What is inside</h2><p>The kinds of thing and the notes in ' + esc(inside) + '.</p></div></div>' +
+      '<section class="panel dash-side"><div class="panel-heading"><div><h2>Categories</h2></div></div>' + (cats.length ? ranking(cats, { current, attr:'cat', chosen:dash.cats, limit:7, all:dash.allCats, whole:sum(cats, item => Math.max(0, item.total)), more:'cats' }) : empty('No ' + word + ' in this period.')) + '</section></div>' +
+      '<section class="panel dash-inside"><div class="panel-heading"><div><h2>Details</h2>' + (dash.cats.size ? '<p>Only ' + esc(inside) + '</p>' : '') + '</div></div>' +
         (look.length ? '<div class="dash-look">' + look.map(({ item, title, text, tone }) => '<button type="button" data-detail="' + esc(item.key) + '" data-name="' + esc(item.name) + '" data-focus="' + esc('look' + item.key) + '" aria-pressed="' + dash.details.has(item.key) + '"><b' + (tone ? ' class="' + tone + '"' : '') + '>' + esc(title) + '</b><small>' + esc(text) + '</small></button>').join('') + '</div>' : '') +
         (details.length ? '<div class="dash-columns">' + ranking(details, { current, attr:'detail', chosen:dash.details, limit:10, all:dash.allDetails, whole:sum(details, item => Math.max(0, item.total)), more:'details', side:item => (dash.cats.size === 1 ? '' : item.rows[0].cat + ' · ') + times(item.count) }) + '</div>' : empty('Nothing to show with these filters.')) + '</section>' +
-      '<section class="panel dash-pivot"><div class="panel-heading"><div><h2>Cash flow</h2><p>Press + or − to open or fold a block, and point at an amount to see what it is made of. Only the period and the currency change it.</p></div><div class="dash-folds"><button type="button" class="secondary-button" data-fold="all" data-focus="foldall">Fold all</button><button type="button" class="secondary-button" data-fold="none" data-focus="foldnone">Open all</button><button type="button" class="secondary-button" data-copy>Copy for Excel</button></div></div>' + cashFlow(flows, range, current) + '<p class="stat-note">Accumulated starts at zero in the first ' + unit + ' shown. Expenses are your part only. Press ⇄ to move a line between fixed and variable. What you pay for others and what they pay back is under Friends and Family. Moving money between your accounts, buying dollars and balance corrections are left out.</p></section>' +
+      '<section class="panel dash-pivot"><div class="panel-heading"><div><h2>Cash flow</h2></div><div class="dash-folds"><button type="button" class="secondary-button" data-fold="all" data-focus="foldall">Fold all</button><button type="button" class="secondary-button" data-fold="none" data-focus="foldnone">Open all</button><button type="button" class="secondary-button" data-copy>Copy for Excel</button></div></div>' + cashFlow(flows, range, current) + '<details class="pg-how"><summary>How is this counted?</summary><p>Point at an amount to see what it is made of. Only the period and the currency change this table. Accumulated starts at zero in the first ' + unit + ' shown. Expenses are your part only. Press ⇄ to move a line between fixed and variable. What you pay for others and what they pay back is under Friends and Family. Moving money between your accounts, buying dollars and balance corrections are left out.</p></details></section>' +
       (rate && state.prefs.multi !== 'convert' ? '<p class="stat-note">Soles and dollars are added at ' + rate.rate.toFixed(3) + ' soles per dollar.</p>' : '');
     placeChart();
   }
@@ -484,9 +484,9 @@
     const page = currencyNow(), { current } = page, convert = converter(current), items = pricedItems(page), range = rangeOf(spec.period || 'all');
     if (!items.length) return empty('Buddi needs the same note at least three times to follow a price.');
     const [key, list] = items.find(([name]) => name === spec.item) || items[0];
-    const names = items.slice(0, 200).map(([name, rows]) => [name, (noteNames.get(name) || name) + ' (' + rows.length + ')']).sort((a, b) => a[1].localeCompare(b[1]));
     const points = list.map(tx => ({ tx, day:String(tx.date).slice(0, 10), value:convert.value(tx, tx.amount) })).filter(point => point.value !== null && point.day >= range.from && point.day <= range.to).sort((a, b) => a.day.localeCompare(b.day));
-    const picker = '<label class="dash-pick">What to follow<select class="select-button" data-price-item>' + optionList(names.some(([name]) => name === key) ? names : [[key, noteNames.get(key) || key], ...names], key) + '</select></label>';
+    const field = 'price-' + esc(spec.id), name = noteNames.get(key) || key;
+    const picker = '<div class="dash-search dash-pick"><label for="' + field + '">What to follow</label><div><input id="' + field + '" type="search" role="combobox" aria-expanded="false" aria-controls="' + field + '-list" aria-autocomplete="list" autocomplete="off" placeholder="Write a name, such as ' + esc(name) + '" data-price-item data-name="' + esc(name) + '" value="' + esc(name) + '" /><div id="' + field + '-list" class="name-options hidden" role="listbox" aria-label="Things you buy often"></div></div></div>';
     if (!points.length) return picker + empty('Not bought in this period.');
     const average = sum(points, point => point.value) / points.length, last = points[points.length - 1], gap = last.value / average - 1, low = [...points].sort((a, b) => a.value - b.value)[0];
     return picker + linePlot(points.map(point => ({ at:timeOf(point.day), value:point.value, label:dayLabel(point.day), tip:[money(point.value, current), fullDate(point.day), point.tx.title, point.tx.currency === current ? '' : money(point.tx.amount, point.tx.currency)] })), { W, H:220, tick:short, name:'Price of ' + (noteNames.get(key) || key) }) +
@@ -500,7 +500,7 @@
       const title = spec.title || TEMPLATES[spec.template]?.title || 'Chart';
       let body;
       try { body = drawChart(spec, Math.floor(W)); } catch (error) { console.error(error); body = empty('This chart could not be drawn. Remove it and create it again.'); }
-      return '<article class="panel dash-card" data-chart="' + esc(spec.id) + '"><div class="panel-heading"><h3>' + esc(title) + '</h3><div class="spending-controls"><select class="select-button" data-chart-period aria-label="Period of ' + esc(title) + '">' + optionList(periodOptions(spec.period), spec.period || '12') + '</select></div></div>' + body + '<div class="dash-card-foot">' + (spec.template ? '' : '<button type="button" class="text-link" data-chart-edit>Edit</button>') + '<button type="button" class="text-link" data-chart-remove aria-label="Remove ' + esc(title) + '">Remove</button></div></article>';
+      return '<article class="panel dash-card" data-chart="' + esc(spec.id) + '"><button type="button" class="dash-x" data-chart-remove aria-label="Remove the chart ' + esc(title) + '"><span>Remove this chart</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.3 6.1C10 9.8 13.9 14 17.8 17.9M17.7 6.2C14 10 10.1 13.8 6.2 17.8"/></svg></button><div class="panel-heading"><h3>' + esc(title) + '</h3><div class="spending-controls"><select class="select-button" data-chart-period aria-label="Period of ' + esc(title) + '">' + optionList(periodOptions(spec.period), spec.period || '12') + '</select></div></div>' + body + (spec.template ? '' : '<div class="dash-card-foot"><button type="button" class="text-link" data-chart-edit>Edit</button></div>') + '</article>';
     }).join('') : empty('No charts here yet. Create one with AI or add a template.');
   }
 
@@ -737,13 +737,13 @@
     pin = { ids:new Set(entry.rows.map(row => row.tx.id)) };
     byId('cash-pin-text').textContent = entry.title + ': ' + pin.ids.size + (pin.ids.size === 1 ? ' operation' : ' operations') + ', ' + signed(entry.total, entry.current) + ' in total.';
     pinBar.classList.remove('hidden');
-    byId('transaction-search').value = ''; for (const control of ['filter-type', 'filter-currency', 'filter-account']) byId(control).value = 'all';
+    byId('transaction-search').value = ''; for (const control of ['filter-type', 'filter-currency', 'filter-account', 'filter-category']) byId(control).value = 'all';
     byId('filter-start-date').value = days[0]; byId('filter-end-date').value = days[days.length - 1];
     setView('transactions'); refilterTransactions(); window.scrollTo(0, 0);
   }
   byId('cash-pin-back').addEventListener('click', () => { unpin(); setView('statistics'); });
   byId('cash-pin-clear').addEventListener('click', () => unpin());
-  for (const control of ['transaction-search', 'filter-type', 'filter-currency', 'filter-account', 'filter-start-date', 'filter-end-date']) for (const type of ['input', 'change']) byId(control).addEventListener(type, () => { if (pin) { pin = null; pinBar.classList.add('hidden'); } });
+  for (const control of ['transaction-search', 'filter-type', 'filter-currency', 'filter-account', 'filter-category', 'filter-start-date', 'filter-end-date']) for (const type of ['input', 'change']) byId(control).addEventListener(type, () => { if (pin) { pin = null; pinBar.classList.add('hidden'); } });
   byId('clear-transaction-filters')?.addEventListener('click', () => { if (pin) { pin = null; pinBar.classList.add('hidden'); } });
   const basePinView = setView;
   setView = function (view) { if (view !== 'transactions' && pin) unpin(); return basePinView.apply(this, arguments); };
@@ -784,18 +784,70 @@
   byId('dash-cards').addEventListener('click', event => {
     const card = event.target.closest('[data-chart]'), button = event.target.closest('button');
     if (!card || !button) return;
+    // A finger has no hover: the first tap says what the X does, the second one removes.
+    if (button.dataset.chartRemove !== undefined && matchMedia('(hover:none)').matches && !button.classList.contains('is-ready')) { button.classList.add('is-ready'); button.addEventListener('blur', () => button.classList.remove('is-ready'), { once:true }); button.focus(); return; }
     if (button.dataset.chartRemove !== undefined) { const title = card.querySelector('h3').textContent; saveCharts(chartList().filter(spec => spec.id !== card.dataset.chart)); renderCards(); showToast(title + ' was removed. Your records stay the same.'); byId('dash-add').focus(); }
     else if (button.dataset.chartEdit !== undefined) { const spec = chartList().find(item => item.id === card.dataset.chart); Object.assign(builder, { open:true, editing:spec.id, note:'', draft:{ look:'bars', label:'', ...spec, cats:[...(spec.cats || [])], words:[...(spec.words || [])] } }); renderBuilder(); byId('dash-builder').scrollIntoView({ behavior:'smooth', block:'start' }); }
     else if (button.dataset.view) setView(button.dataset.view);
   });
   byId('dash-cards').addEventListener('change', event => {
-    const id = event.target.closest('[data-chart]')?.dataset.chart, change = event.target.dataset.priceItem !== undefined ? { item:event.target.value } : event.target.dataset.chartPeriod !== undefined ? { period:event.target.value } : null;
+    const id = event.target.closest('[data-chart]')?.dataset.chart, change = event.target.dataset.chartPeriod !== undefined ? { period:event.target.value } : null;
     if (!id || !change) return;
-    const which = event.target.dataset.priceItem !== undefined ? '[data-price-item]' : '[data-chart-period]';
+    const which = '[data-chart-period]';
     saveCharts(chartList().map(spec => spec.id === id ? { ...spec, ...change } : spec));
     renderCards();
     [...document.querySelectorAll('[data-chart]')].find(card => card.dataset.chart === id)?.querySelector(which)?.focus({ preventScroll:true });
   });
+
+  // "What to follow" is written, not picked from a long list: the names that match appear under it.
+  const priceList = input => input.nextElementSibling;
+  function showPrices(input, text) {
+    const q = plain(text), rank = name => { const words = plain(name); return !q ? 1 : words.startsWith(q) ? 3 : (' ' + words).includes(' ' + q) ? 2 : words.includes(q) ? 1 : 0; };
+    const found = pricedItems(currencyNow()).map(([key, rows]) => ({ key, rows, name:noteNames.get(key) || key })).filter(item => rank(item.name)).sort((a, b) => rank(b.name) - rank(a.name) || b.rows.length - a.rows.length).slice(0, 8);
+    const box = priceList(input);
+    box.innerHTML = found.length ? found.map((item, index) => '<div role="option" id="' + box.id + index + '" data-price-key="' + esc(item.key) + '" aria-selected="false"><span class="category-icon">' + icon(transactionIcon(item.rows[0])) + '</span><b>' + esc(item.name) + '</b><small>' + times(item.rows.length) + '</small></div>').join('') : '<p class="stat-note">Nothing bought three times or more has that name.</p>';
+    box.classList.remove('hidden'); input.setAttribute('aria-expanded', 'true'); input.removeAttribute('aria-activedescendant');
+  }
+  function hidePrices(input) { priceList(input).classList.add('hidden'); input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); input.value = input.dataset.name; }
+  function choosePrice(node) {
+    const id = node.closest('[data-chart]').dataset.chart;
+    saveCharts(chartList().map(spec => spec.id === id ? { ...spec, item:node.dataset.priceKey } : spec));
+    renderCards();
+  }
+  const cards = byId('dash-cards'), priceInput = event => event.target.dataset.priceItem !== undefined ? event.target : null;
+  cards.addEventListener('focusin', event => { const input = priceInput(event); if (input) { input.select(); showPrices(input, ''); } });
+  cards.addEventListener('input', event => { const input = priceInput(event); if (input) showPrices(input, input.value); });
+  cards.addEventListener('focusout', event => { const input = priceInput(event); if (input && input.isConnected) hidePrices(input); });
+  cards.addEventListener('mousedown', event => { if (event.target.closest('.name-options')) event.preventDefault(); });
+  cards.addEventListener('click', event => { const node = event.target.closest('[data-price-key]'); if (node) choosePrice(node); });
+  cards.addEventListener('keydown', event => {
+    const input = priceInput(event); if (!input) return;
+    const nodes = [...priceList(input).querySelectorAll('[data-price-key]')], at = nodes.findIndex(node => node.classList.contains('active'));
+    if (event.key === 'Escape') { event.preventDefault(); hidePrices(input); }
+    else if (event.key === 'Enter') { event.preventDefault(); const node = nodes[Math.max(0, at)]; if (node && input.getAttribute('aria-expanded') === 'true') choosePrice(node); }
+    else if (nodes.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      const next = (at + (event.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + nodes.length) % nodes.length;
+      nodes.forEach((node, index) => { node.classList.toggle('active', index === next); node.setAttribute('aria-selected', String(index === next)); });
+      nodes[next].scrollIntoView({ block:'nearest' }); input.setAttribute('aria-activedescendant', nodes[next].id);
+    }
+  });
+
+  // The menu lists the parts of this page: press one to go there, and it marks the one on screen.
+  const PARTS = { insights:'#insights-panel', spending:'.dash-main', details:'.dash-inside', flow:'.dash-pivot', own:'.dash-own' };
+  const nav = byId('nav-dash'), partOf = id => view.querySelector(PARTS[id]), under = () => { const bar = byId('dash-filters'); return getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight + 16 : 72; };
+  let going = 0;
+  const markPart = id => nav.querySelectorAll('[data-dash-go]').forEach(button => { const on = button.dataset.dashGo === id; button.classList.toggle('is-here', on); if (on) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
+  nav.addEventListener('click', event => {
+    const id = event.target.closest('[data-dash-go]')?.dataset.dashGo; if (!id) return;
+    byId('sidebar').classList.remove('open'); markPart(id); going = Date.now() + 900;
+    window.scrollTo({ top:id === 'insights' ? 0 : partOf(id).getBoundingClientRect().top + scrollY - under(), behavior:matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  });
+  addEventListener('scroll', () => {
+    if (view.classList.contains('hidden') || Date.now() < going) return;
+    const line = under() + innerHeight * .25, seen = Object.keys(PARTS).filter(id => { const node = partOf(id); return node && !node.classList.contains('hidden') && node.getBoundingClientRect().top <= line; });
+    markPart(scrollY + innerHeight > document.documentElement.scrollHeight - 8 ? 'own' : seen.pop() || 'insights');
+  }, { passive:true });
 
   // One label for every chart: it follows the mouse, a tap or the keyboard.
   function showTip(node) {

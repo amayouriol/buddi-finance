@@ -6,7 +6,7 @@
 
 Know what is yours to spend, who owes whom, and where the month went.
 
-[Website](https://amayouriol.github.io/buddi-finance/) · [Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Roadmap](FEATURE_ROADMAP.md)
+[Website](https://amayouriol.github.io/buddi-finance/) · [Product context](docs/PRODUCT_CONTEXT.md) · [MVP spec](docs/MVP_SPEC.md) · [Data model](docs/DATA_MODEL.md)
 
 ![Status: prototype](https://img.shields.io/badge/status-prototype-b6e04a?style=flat-square&labelColor=1f2124)
 ![Stack: vanilla JS + Supabase](https://img.shields.io/badge/stack-vanilla%20JS%20%2B%20Supabase-b6e04a?style=flat-square&labelColor=1f2124)
@@ -27,7 +27,7 @@ Buddi keeps a **personal ledger** and a **shared-expense ledger** side by side. 
 - **Accounts organised in groups**, reorderable by drag and drop with mouse or touch.
 - **Transactions**: expenses, income, same-currency transfers, balance adjustments and refunds, all editable, with search, filters and CSV export.
 - **Budgets** by category and income source, monthly with a yearly view that adds up the months.
-- **Multi-currency**: USD and PEN stay separate. Buddi never invents an exchange rate.
+- **Multi-currency**: Each currency stays separate. Buddi never invents an exchange rate.
 
 ### Money with friends
 - **Groups and people** who do not need an account.
@@ -75,7 +75,7 @@ The key stays on the server side and `.env` is never committed. Use sample descr
 
 ### Optional: importing your history
 
-Copy `importer.local.example.js` to `importer.local.js` and describe your own rules (which accounts hold shared balances, who paid, refund handling). That file is git-ignored.
+Copy `importer.local.example.js` to `importer.local.js` and describe rules for your export (which accounts hold shared balances, who paid, refund handling). That file is git-ignored.
 
 ## Project layout
 
@@ -89,11 +89,12 @@ Copy `importer.local.example.js` to `importer.local.js` and describe your own ru
 | `login/` | Sign-in page (Google), then it hands off to the app |
 | `app/` | The app itself (what used to be the root `index.html`) |
 | `website/` | Home page styles/scripts and the privacy policy |
-| `assets/` | App icons and README banner |
+| `assets/` | App icons, README banner and site screenshots |
+| `docs/` | Product context, MVP spec, data model and shared-expense rules |
 
 ## Honest boundaries
 
-- Buddi is an early-stage portfolio prototype, not a financial product.
+- Buddi is an early-stage prototype, not a financial product.
 - Settlements are **records**. Buddi does not send messages or move money.
 - The service worker caches the app shell but does not queue offline changes.
 - Cross-currency transfers wait until an exchange-rate rule is defined.
@@ -105,7 +106,7 @@ Vanilla HTML, CSS and JavaScript, [Supabase](https://supabase.com) (Auth, Postgr
 
 ## Learn more
 
-[Product context](PRODUCT_CONTEXT.md) · [MVP spec](MVP_SPEC.md) · [Data model](DATA_MODEL.md) · [Implementation plan](IMPLEMENTATION_PLAN.md) · [Feature roadmap](FEATURE_ROADMAP.md)
+[Product context](docs/PRODUCT_CONTEXT.md) · [MVP spec](docs/MVP_SPEC.md) · [Data model](docs/DATA_MODEL.md)
 
 ## License
 

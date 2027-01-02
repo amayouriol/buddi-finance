@@ -25,7 +25,7 @@
     const box = byId('hm-next'), trip = window.buddiHomeTrip;
     if (trip) {
       const add = (mode, name, label) => '<button type="button" data-trip-register="' + esc(trip.id) + '" data-trip-mode="' + mode + '"><span data-icon="' + name + '"></span>' + label + '</button>';
-      box.innerHTML = '<div class="hm-trip">' + HOME_ART.trip + '<div class="hm-trip-copy"><span class="hm-label">' + esc(trip.label) + '</span><strong>' + esc(trip.name) + '</strong><b>' + esc(trip.headline) + '</b><small>' + esc(trip.dates) + '<br>' + esc(trip.line) + '</small></div><div class="hm-trip-actions">' + add('voice', 'mic', 'Voice') + add('manual', 'pencil', 'Manual') + add('split', 'users', 'Split a bill') + '</div></div>';
+      box.innerHTML = '<div class="hm-trip">' + HOME_ART.trip + '<button type="button" class="hm-trip-open" data-home-go="trips" data-trip-open="' + esc(trip.id) + '" aria-label="Open ' + esc(trip.name) + '"></button><div class="hm-trip-copy"><span class="hm-label">' + esc(trip.label) + '</span><strong>' + esc(trip.name) + '</strong><b>' + esc(trip.headline) + '</b><small>' + esc(trip.dates) + '<br>' + esc(trip.line) + '</small></div><div class="hm-trip-actions">' + add('voice', 'mic', 'Voice') + add('manual', 'pencil', 'Manual') + add('split', 'users', 'Split a bill') + '</div></div>';
     } else {
       const month = localToday().slice(0, 7), next = tools()?.projectionsFor ? [...tools().projectionsFor(month), ...tools().projectionsFor(tools().monthShift(month, 1))].filter(item => daysTo(item.date) <= 31)[0] : null;
       box.innerHTML = '<div class="hm-coming"><span class="hm-label">Coming up</span>' + (next
@@ -107,15 +107,27 @@
 
   /* ---------- On a phone: the bar with the + that opens like a fan ---------- */
   const tab = (view, name, label) => '<button type="button" class="hm-tab" data-tab="' + view + '"><span data-icon="' + name + '"></span><small>' + label + '</small></button>';
+  const MORE = [['statistics', 'layout-dashboard', 'Dashboard'], ['accounts', 'wallet', 'Accounts'], ['budgets', 'chart-pie', 'Budgets'], ['trips', 'plane', 'Trips'], ['settings', 'settings', 'Settings']];
+  const MORE_ICON = '<svg class="bi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.3C5.9 4 8 4.3 9.8 4.1 10.1 6 9.8 8 10 9.9 8.1 10.1 6 9.8 4.1 10 3.9 8.1 4.2 6.1 4 4.3ZM14.1 4.1C16 4.3 18 4 19.9 4.2 20.1 6 19.8 8 20 9.8 18.1 10.1 16 9.9 14.2 10 13.9 8.1 14.2 6 14.1 4.1ZM4.1 14.1C6 13.9 8 14.2 9.9 14 10.1 16 9.9 18 10 19.9 8 20.1 6 19.8 4.2 20 4 18 4.2 16 4.1 14.1ZM14 14.2C16 14 18.1 14.2 19.8 14 20.1 16 19.9 18.1 20 19.8 18 20.1 16 19.9 14.1 20 13.9 18.1 14.1 16.1 14 14.2Z"/></svg>';
   const choice = (mode, name, label, x, y) => '<button type="button" class="hm-fan-option" data-fan="' + mode + '" style="--x:' + x + 'px;--y:' + y + 'px" tabindex="-1"><span data-icon="' + name + '"></span><small>' + label + '</small></button>';
   byId('app-shell').insertAdjacentHTML('beforeend', HOME_ART.buddy +
     '<div class="hm-scrim" id="hm-scrim"></div><div class="hm-fan" id="hm-fan">' + choice('voice', 'mic', 'Voice', -112, -70) + choice('manual', 'pencil', 'Manual', 0, -138) + choice('bill', 'users', 'Split a bill', 112, -70) + '</div>' +
-    '<nav class="hm-tabs" id="hm-tabs" aria-label="Shortcuts">' + tab('overview', 'house', 'Home') + tab('transactions', 'calendar-days', 'Transactions') + '<button type="button" class="hm-plus" id="hm-plus" aria-label="Add transaction" aria-haspopup="true" aria-expanded="false"><span data-icon="plus"></span></button>' + tab('shared', 'users', 'Shared') + tab('budgets', 'chart-pie', 'Budgets') + '</nav>');
+    '<nav class="hm-tabs" id="hm-tabs" aria-label="Shortcuts">' + tab('overview', 'house', 'Home') + tab('transactions', 'calendar-days', 'Transactions') + '<button type="button" class="hm-plus" id="hm-plus" aria-label="Add transaction" aria-haspopup="true" aria-expanded="false"><span data-icon="plus"></span></button>' + tab('shared', 'users', 'Shared') + '<button type="button" class="hm-tab" id="hm-more" aria-haspopup="true" aria-expanded="false" aria-controls="hm-more-sheet">' + MORE_ICON + '<small>More</small></button></nav>' +
+    '<section class="hm-more-sheet" id="hm-more-sheet" aria-label="More">' + MORE.map(([view, name, label]) => '<button type="button" data-more="' + view + '"><span data-icon="' + name + '"></span>' + label + '</button>').join('') + '</section>');
   const shell = byId('app-shell'), plus = byId('hm-plus'), options = [...document.querySelectorAll('.hm-fan-option')];
-  drawIcons(byId('hm-tabs')); drawIcons(byId('hm-fan'));
+  drawIcons(byId('hm-tabs')); drawIcons(byId('hm-fan')); drawIcons(byId('hm-more-sheet'));
   let fan = 'closed', pressed = false, slid = false, since = 0, hot = null;
   const light = option => { if (hot === option) return; hot?.classList.remove('is-hot'); hot = option; hot?.classList.add('is-hot'); };
-  const openFan = open => { shell.classList.toggle('fan-open', open); plus.setAttribute('aria-expanded', String(open)); options.forEach(option => { option.tabIndex = open ? 0 : -1; }); fan = open ? 'open' : 'closed'; if (!open) light(null); };
+  /* More: the pages that have no button of their own in the bar */
+  const more = byId('hm-more'), sheet = byId('hm-more-sheet'), navFor = view => document.querySelector('.sidebar .nav-item[data-view="' + view + '"]');
+  const openMore = (open, focus) => {
+    if (open) sheet.querySelectorAll('button').forEach(button => { const nav = navFor(button.dataset.more); button.hidden = !!nav?.classList.contains('hidden'); button.classList.toggle('is-on', shell.dataset.view === button.dataset.more); });
+    shell.classList.toggle('more-open', open); more.setAttribute('aria-expanded', String(open));
+    if (focus) (open ? sheet.querySelector('button') : more).focus();
+  };
+  more.addEventListener('click', event => openMore(!shell.classList.contains('more-open'), event.detail === 0));
+  sheet.addEventListener('click', event => { const button = event.target.closest('[data-more]'); if (!button) return; openMore(false); const nav = navFor(button.dataset.more); if (nav) nav.click(); else go(button.dataset.more); });
+  const openFan = open => { if (open) openMore(false); shell.classList.toggle('fan-open', open); plus.setAttribute('aria-expanded', String(open)); options.forEach(option => { option.tabIndex = open ? 0 : -1; }); fan = open ? 'open' : 'closed'; if (!open) light(null); };
   // The options start on top of the +, so a plain tap must not pick one: the finger has to leave it first.
   const under = (x, y) => { const home = plus.getBoundingClientRect(); if (Math.hypot(x - home.left - home.width / 2, y - home.top - home.height / 2) < 44) return null; let best = null, near = 70; for (const option of options) { const box = option.getBoundingClientRect(), far = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2); if (far < near) { near = far; best = option; } } return best; };
   const choose = option => { openFan(false); menu.querySelector('[data-quick-add="' + option.dataset.fan + '"]').click(); };
@@ -130,8 +142,8 @@
   plus.addEventListener('pointercancel', () => { pressed = false; openFan(false); });
   plus.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openFan(fan === 'closed'); if (fan === 'open') options[0].focus(); } });
   options.forEach(option => option.addEventListener('click', () => choose(option)));
-  byId('hm-scrim').addEventListener('click', () => openFan(false));
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && fan === 'open') { openFan(false); plus.focus(); } });
+  byId('hm-scrim').addEventListener('click', () => { openFan(false); openMore(false); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && fan === 'open') { openFan(false); plus.focus(); } else if (event.key === 'Escape' && shell.classList.contains('more-open')) openMore(false, true); });
   byId('hm-tabs').addEventListener('click', event => { const button = event.target.closest('[data-tab]'); if (button) go(button.dataset.tab); });
   byId('ask-buddy').querySelector('button').addEventListener('click', () => go('chat'));
 
@@ -139,7 +151,9 @@
   setView = function (view) {
     const result = baseSetView.apply(this, arguments);
     shell.dataset.view = view;
-    document.querySelectorAll('.hm-tab').forEach(button => { const on = button.dataset.tab === view; button.classList.toggle('is-on', on); if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); });
+    openMore(false);
+    const inMore = view === 'account-detail' || MORE.some(item => item[0] === view);
+    document.querySelectorAll('.hm-tab').forEach(button => { const on = button === more ? inMore : button.dataset.tab === view || button.dataset.tab === 'shared' && ['person', 'group'].includes(view); button.classList.toggle('is-on', on); if (on) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); });
     return result;
   };
   document.querySelector('.hm-tab').classList.add('is-on');
